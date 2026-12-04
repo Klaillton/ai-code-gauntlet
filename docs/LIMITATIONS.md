@@ -98,7 +98,23 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
     that fetches the kit the same way) fails closed until the fetch is given a token. There is
     no in-repo fallback.
 
+## Declared substitutes (Phase 2)
+
+Phase 2 on the npm stack is complete. Two official tools were deliberately not
+adopted; these are not unfinished work. See the same list in
+[ADR-spec-sync-drift.md](./ADR-spec-sync-drift.md) under
+"Not kit gates (conscious substitutes)".
+
+19. **Official Stryker is not the mutation gate.** The kit uses a custom runner
+    (`scripts/mutation.ts`) with an 80% kill-score floor and a reduced operator
+    set (already noted in item 8). Official Stryker and a test-ownership freeze
+    are not planned as kit defaults.
+20. **Official dependency-cruiser is not the architecture gate.** **arch-bound**
+    is the zero-dep stand-in: `src/domain` must not import HTTP/UI/fs infra.
+    It is an import-pattern check, not a full dependency-cruiser graph.
+
 ## Reporting a new false-green
+
 
 If you find a change that passes verify and should not, open an issue with the smallest diff
 that reproduces it. Security-relevant cases follow [SECURITY.md](../SECURITY.md).
