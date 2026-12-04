@@ -161,9 +161,9 @@ grant closed, and only an explicit `none` means that nobody shares a token) fail
 
 Todo is `strict` (D3 fail). The template is `lenient` (D3 warn).
 
-## Phase 2 (partial) / Phase 3 (roadmap)
+## Phase 2 (complete, declared substitutes) / Phase 3
 
-**Wired now:** deps-lock + spec-review skill. See
+**Phase 2 is complete** on the npm stack (template + Todo). Wired: deps-lock + spec-review skill. See
 [docs/ADR-phase2-deps-spec-review.md](./docs/ADR-phase2-deps-spec-review.md).
 **secrets-scan** is wired on template + Todo. See
 [docs/ADR-secrets-privacy.md](./docs/ADR-secrets-privacy.md).
@@ -171,7 +171,7 @@ Todo is `strict` (D3 fail). The template is `lenient` (D3 warn).
 **Also wired:** mutation + complexity on `src/domain`. See
 [docs/ADR-phase2-mutation-complexity.md](./docs/ADR-phase2-mutation-complexity.md).
 
-- Mutation: Stryker-equivalent, **80%** kill-score floor. **Template and Todo**
+- Mutation: custom runner (declared substitute for official Stryker), **80%** kill-score floor. **Template and Todo**
   both run the gate (CHANGE-2: empty surface fails / skipReason+expires / differential soft-skip — never 100%). Timeouts are not kills.
 - Complexity: cyclomatic **max 10** per domain function. **CRAP ≤ 8** on
   touched domain after unit. Domain coverage floors **90/90/70/90**.
@@ -182,12 +182,18 @@ Todo is `strict` (D3 fail). The template is `lenient` (D3 warn).
 - ADR template light gate is **D14** (new/changed `docs/adr/**`; Discarded + Status; deletes fail — mark Superseded).
 - Security + Observability presence is **D15** (`docs/sdd/*.md` heading + ≥1 requirement; skip if `sdd: false`; lorem/TODO still passes).
 - Policy read from base is **CHANGE-4** (`policy-base`, built-in first step of verify; grant `policy-change-approved`).
+- **arch-bound** is wired (declared substitute for official dependency-cruiser).
 
-Remaining (not default kit gates):
+**Declared substitutes** (conscious choices, not unfinished Phase 2 work; see
+[docs/ADR-spec-sync-drift.md](./docs/ADR-spec-sync-drift.md) and
+[docs/LIMITATIONS.md](./docs/LIMITATIONS.md)):
 
-- Official dependency-cruiser (arch-bound is the stand-in)
+- Official Stryker — the custom mutation runner is the gate
+- Official dependency-cruiser — arch-bound is the stand-in
+
+**Phase 3 / not default kit gates:**
+
 - Perf/ORM budgets in the **consuming** app, when it has a workload
-- Official Stryker (custom runner is the gate)
 - Other stacks: Maven is a walking skeleton only (ADD-POLY S1); Gradle not started
 - Regex inflation in secrets-scan — gitleaks covers history in CI instead
 
