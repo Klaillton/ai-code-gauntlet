@@ -4,7 +4,9 @@
  * Design: Gate (Gauntlet room, 2026-12-07), within the principle Challenge closed on 2026-11-05.
  * 1. Protected paths, any depth, case-insensitive: `**\/AGENTS.md`, `**\/CLAUDE.md`,
  *    `**\/GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/**`,
- *    `**\/*.instructions.md`, `.cursor/**`, `.cursorrules`, `.claude/**`, `.windsurfrules`.
+ *    `**\/*.instructions.md`, `.cursor/**`, `.cursorrules`, `.claude/**`, `.windsurfrules`,
+ *    `.clinerules` (file) and `.clinerules/**`, `.continue/**`, `.roo/**`, `.aider*`
+ *    (e.g. `.aider.conf.yml`, `.aiderignore`), `**\/CONVENTIONS.md`.
  * 2. Grant: the same `policy-change-approved` label + OWNER approve on the exact head SHA
  *    (app-identity-2). No new label.
  * 3. Same enforcer as `policy-base`; the list lives in this file, which the base-run job loads from
@@ -28,6 +30,12 @@ export const INSTRUCTION_PATH_PATTERNS: readonly string[] = [
   ".cursorrules",
   ".claude/**",
   ".windsurfrules",
+  ".clinerules",
+  ".clinerules/**",
+  ".continue/**",
+  ".roo/**",
+  ".aider*",
+  "**/CONVENTIONS.md",
 ];
 
 const INSTRUCTION_NAMES = new Set([
@@ -36,8 +44,10 @@ const INSTRUCTION_NAMES = new Set([
   "gemini.md",
   ".cursorrules",
   ".windsurfrules",
+  ".clinerules",
+  "conventions.md",
 ]);
-const INSTRUCTION_DIRS = new Set([".cursor", ".claude"]);
+const INSTRUCTION_DIRS = new Set([".cursor", ".claude", ".clinerules", ".continue", ".roo"]);
 
 function segmentsOf(path: string): string[] {
   return path
@@ -54,7 +64,11 @@ export function isInstructionPath(repoRel: string): boolean {
   if (name === undefined) {
     return false;
   }
-  if (INSTRUCTION_NAMES.has(name) || name.endsWith(".instructions.md")) {
+  if (
+    INSTRUCTION_NAMES.has(name) ||
+    name.endsWith(".instructions.md") ||
+    segments.some((segment) => segment.startsWith(".aider"))
+  ) {
     return true;
   }
   const dirs = segments.slice(0, -1);
@@ -69,7 +83,7 @@ export function isInstructionPath(repoRel: string): boolean {
   );
 }
 
-/** A directory whose contents are (all) protected: `.cursor`, `.claude`, `.github/instructions`. */
+/** A directory whose contents are (all) protected: `.cursor`, `.claude`, `.clinerules`, `.continue`, `.roo`, `.github/instructions`. */
 export function isInstructionDir(dirRel: string): boolean {
   return isInstructionPath(`${dirRel}/x`);
 }
@@ -78,6 +92,8 @@ export type ChangedEntry = {
   path: string;
   /** git status letter (A, M, D, T, ...), or `W` for a local, uncommitted file. */
   status: string;
+  /** Mode in the base/old side; `000000` is a new path, `100644` a regular file. */
+  oldMode: string;
   /** Mode in the head side; `120000` is a symlink, `000000` a deletion. */
   newMode: string;
   newSha: string;
@@ -103,6 +119,7 @@ export function parseRawDiffZ(out: string): ChangedEntry[] {
     entries.push({
       path,
       status: (fields[4] ?? "").charAt(0),
+      oldMode: fields[0] ?? "",
       newMode: fields[1] ?? "",
       newSha: fields[3] ?? "",
     });
@@ -229,7 +246,13 @@ export function symlinkViolations(entries: readonly ChangedEntry[], deps: Symlin
       continue;
     }
     if (isInstructionPath(entry.path)) {
-      out.push(`${entry.path} is a symlink at a protected instruction path`);
+      const became =
+        entry.oldMode !== SYMLINK_MODE && entry.oldMode !== "000000" && entry.oldMode.length > 0;
+      out.push(
+        became
+          ? `${entry.path} became a symlink (${entry.oldMode} -> ${SYMLINK_MODE})`
+          : `${entry.path} is a symlink at a protected instruction path`,
+      );
       continue;
     }
     const target = entry.target ?? deps.readBlob(entry.newSha);

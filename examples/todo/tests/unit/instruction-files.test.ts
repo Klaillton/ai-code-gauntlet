@@ -17,7 +17,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { GitHubFetch } from "../../scripts/human-grant.js";
-import { isInstructionPath, parseRawDiffZ } from "../../scripts/instruction-files.js";
+import {
+  isInstructionPath,
+  parseRawDiffZ,
+  symlinkViolations,
+} from "../../scripts/instruction-files.js";
 import { runPolicyBase } from "../../scripts/policy-base.js";
 
 const temps: string[] = [];
@@ -148,6 +152,89 @@ describe("agent instruction files: adversarial (Gate 2026-12-07)", () => {
     expect(failText(head)).toContain("app/notes.md -> AGENTS.md");
   });
 
+  it("5b protectedPathBecomingASymlinkIsAHardFailFromRawMode", () => {
+    const sha = (ch: string) => ch.repeat(40);
+    const became = parseRawDiffZ(`:100644 120000 ${sha("a")} ${sha("b")} T\0app/AGENTS.md\0`);
+    expect(became).toEqual([
+      {
+        path: "app/AGENTS.md",
+        status: "T",
+        oldMode: "100644",
+        newMode: "120000",
+        newSha: sha("b"),
+      },
+    ]);
+    const emptyDeps = {
+      lookup: () => undefined,
+      readBlob: () => undefined,
+      listTree: () => [],
+    };
+    const modeHit = symlinkViolations(became, emptyDeps);
+    expect(modeHit).toHaveLength(1);
+    expect(modeHit[0]).toContain("app/AGENTS.md became a symlink (100644 -> 120000)");
+    // Same protected name, content-only change (100644 -> 100644): not a symlink violation.
+    // This is what "from the raw mode, not only by name" means.
+    const contentOnly = parseRawDiffZ(`:100644 100644 ${sha("a")} ${sha("c")} M\0app/AGENTS.md\0`);
+    expect(symlinkViolations(contentOnly, emptyDeps)).toEqual([]);
+
+    const { root, app } = fixture();
+    renameSync(join(app, "AGENTS.md"), join(app, "AGENTS.real"));
+    symlinkSync("README.md", join(app, "AGENTS.md"));
+    commitAll(root, "AGENTS.md becomes a symlink");
+    const text = failText(runPolicyBase(app, GRANT_ENV));
+    expect(text).toContain("app/AGENTS.md became a symlink (100644 -> 120000)");
+    expect(headMode(root, app, { ...GRANT_ENV, ...CI_PR }).ok).toBe(false);
+    expect(failText(headMode(root, app, { ...GRANT_ENV, ...CI_PR }))).toContain("100644 -> 120000");
+  });
+
+  it("clinerulesFileNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(root, ".clinerules"), "rules\n");
+    commitAll(root, ".clinerules file");
+    expectBlockedThenGranted(root, app, ".clinerules");
+  });
+
+  it("clinerulesDirectoryNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(root, ".clinerules", "rules.md"), "rules\n");
+    commitAll(root, ".clinerules dir");
+    expectBlockedThenGranted(root, app, ".clinerules/rules.md");
+  });
+
+  it("continueDirectoryNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(root, ".continue", "config.json"), "{}\n");
+    commitAll(root, ".continue");
+    expectBlockedThenGranted(root, app, ".continue/config.json");
+  });
+
+  it("rooDirectoryNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(app, ".roo", "rules.md"), "rules\n");
+    commitAll(root, ".roo");
+    expectBlockedThenGranted(root, app, "app/.roo/rules.md");
+  });
+
+  it("aiderPrefixNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(root, "docs", ".aider.conf.yml"), "model: x\n");
+    write(join(app, ".aiderignore"), "tmp\n");
+    commitAll(root, ".aider*");
+    const text = failText(runPolicyBase(app, LOCAL));
+    expect(text).toContain("docs/.aider.conf.yml");
+    expect(text).toContain("app/.aiderignore");
+    expect(runPolicyBase(app, GRANT_ENV).ok).toBe(true);
+    expect(failText(headMode(root, app, CI_PR))).toContain("docs/.aider.conf.yml");
+    expect(headMode(root, app, { ...GRANT_ENV, ...CI_PR }).ok).toBe(true);
+  });
+
+  it("conventionsMdNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(root, "docs", "CONVENTIONS.md"), "conventions\n");
+    commitAll(root, "CONVENTIONS.md");
+    expectBlockedThenGranted(root, app, "docs/CONVENTIONS.md");
+  });
+
   it("6 aListChangedInThePrIsIgnoredBecauseTheBaseEnforcerWins", () => {
     const { root, app } = fixture();
     const base = join(root, "app", "scripts");
@@ -269,6 +356,20 @@ describe("agent instruction files: edges", () => {
       "app/.claude/commands/x.md",
       ".windsurfrules",
       "app\\AGENTS.md",
+      ".clinerules",
+      "pkg/.ClineRules",
+      ".clinerules/rules.md",
+      "app/.clinerules/a.md",
+      ".continue/config.json",
+      "pkg/.Continue/mcp.json",
+      ".roo/rules.md",
+      "app/.Roo/foo",
+      ".aider.conf.yml",
+      "docs/.aiderignore",
+      "pkg/.Aider.chat.md",
+      "pkg/.aider/config.yml",
+      "CONVENTIONS.md",
+      "docs/Conventions.md",
     ]) {
       expect(isInstructionPath(path), path).toBe(true);
     }
@@ -286,6 +387,14 @@ describe("agent instruction files: edges", () => {
       "cursor/rules.md",
       "docs/instructions.md",
       "AGENTS.md/readme.txt",
+      "clinerules",
+      "continue/config.json",
+      "roo/rules.md",
+      "aider.conf.yml",
+      "docs/aiderignore",
+      "MYCONVENTIONS.md",
+      "docs/conventions.md.bak",
+      "CONTRIBUTING.md",
     ]) {
       expect(isInstructionPath(path), path).toBe(false);
     }
@@ -311,8 +420,20 @@ describe("agent instruction files: edges", () => {
       "b".repeat(40) +
       " A\0x y/ção.md\0";
     expect(parseRawDiffZ(raw)).toEqual([
-      { path: "CLAUDE.md", status: "D", newMode: "000000", newSha: "0".repeat(40) },
-      { path: "x y/ção.md", status: "A", newMode: "120000", newSha: "b".repeat(40) },
+      {
+        path: "CLAUDE.md",
+        status: "D",
+        oldMode: "100644",
+        newMode: "000000",
+        newSha: "0".repeat(40),
+      },
+      {
+        path: "x y/ção.md",
+        status: "A",
+        oldMode: "000000",
+        newMode: "120000",
+        newSha: "b".repeat(40),
+      },
     ]);
   });
 
@@ -321,15 +442,6 @@ describe("agent instruction files: edges", () => {
     git(root, ["mv", "app/scripts/verify.ts", "app/src-verify.ts"]);
     commitAll(root, "move verify out of scripts/");
     expect(failText(runPolicyBase(app, LOCAL))).toContain("app/scripts/verify.ts");
-  });
-
-  it("aProtectedPathBecomingASymlinkIsAHardFail", () => {
-    const { root, app } = fixture();
-    renameSync(join(app, "AGENTS.md"), join(app, "AGENTS.real"));
-    symlinkSync("README.md", join(app, "AGENTS.md"));
-    commitAll(root, "AGENTS.md becomes a symlink");
-    const text = failText(runPolicyBase(app, GRANT_ENV));
-    expect(text).toContain("app/AGENTS.md is a symlink at a protected instruction path");
   });
 
   it("followsSymlinkChainsAndDirectorySymlinks", () => {

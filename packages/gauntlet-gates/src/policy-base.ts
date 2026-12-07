@@ -525,15 +525,29 @@ function changedEntries(cwd: string, range: string, headRef?: string): ChangedEn
   return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
+function headModeOf(root: string, path: string): string {
+  const line = git(root, ["ls-tree", "--full-tree", "-z", "HEAD", "--", path])?.split("\0")[0];
+  const match = line ? /^(\d+) /.exec(line) : null;
+  return match?.[1] ?? "000000";
+}
+
 function localEntry(root: string, path: string): ChangedEntry {
+  const oldMode = headModeOf(root, path);
   try {
     const abs = resolve(root, path);
     if (lstatSync(abs).isSymbolicLink()) {
-      return { path, status: "W", newMode: SYMLINK_MODE, newSha: "", target: readlinkSync(abs) };
+      return {
+        path,
+        status: "W",
+        oldMode,
+        newMode: SYMLINK_MODE,
+        newSha: "",
+        target: readlinkSync(abs),
+      };
     }
-    return { path, status: "W", newMode: "100644", newSha: "" };
+    return { path, status: "W", oldMode, newMode: "100644", newSha: "" };
   } catch {
-    return { path, status: "W", newMode: "000000", newSha: "" };
+    return { path, status: "W", oldMode, newMode: "000000", newSha: "" };
   }
 }
 

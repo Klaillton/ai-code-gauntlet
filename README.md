@@ -141,7 +141,8 @@ configs, `tsconfig*.json`, `eslint.config.*`, `.eslintrc*` and repo-root `.githu
 (workflows, composite actions, CODEOWNERS, dependabot.yml) need the same grant
 (`.prettierrc` is intentionally excluded, format only), and so do agent instruction files
 (`**/AGENTS.md`, `**/CLAUDE.md`, `**/GEMINI.md`, `**/*.instructions.md`, `.cursor/**`, `.claude/**`,
-`.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md`, `.github/instructions/**`; any
+`.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md`, `.github/instructions/**`,
+`.clinerules` / `.clinerules/**`, `.continue/**`, `.roo/**`, `.aider*`, `**/CONVENTIONS.md`; any
 depth, any case; delete and rename included, no exception for the kit's own; a symlink to or at
 one is a hard fail no grant lifts, see [LIMITATIONS](./docs/LIMITATIONS.md) item 4): PR label `policy-change-approved`
 plus an APPROVED review by the repo OWNER on the exact head SHA (app-identity-2; `POLICY_CHANGE_APPROVED=1`

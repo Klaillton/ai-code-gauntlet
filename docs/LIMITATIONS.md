@@ -42,14 +42,16 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
    (same enforcer, same `policy-change-approved` grant) blocks any add, edit, delete or rename
    (a rename is a delete plus an add) of `**/AGENTS.md`, `**/CLAUDE.md`, `**/GEMINI.md`,
    `.github/copilot-instructions.md`, `.github/instructions/**`, `**/*.instructions.md`,
-   `.cursor/**`, `.cursorrules`, `.claude/**` and `.windsurfrules`, at any depth and ignoring
-   case. The kit's own and the templates' `AGENTS.md` get no exception. A symlink at one of
-   those paths, or a new or changed symlink anywhere that resolves to one (chains up to 8 hops,
-   or a directory that contains one), is a hard FAIL that no grant lifts. The list is code
-   (`instruction-files.ts`) that the base-run job loads from the base checkout; a PR cannot
-   shorten it, and it has no config key. What still passes:
-   - Any other file an agent reads for rules: `.agent/skills/**`, `CONTRIBUTING.md`, `README.md`,
-     `.continue/**`, `.clinerules`, `.junie/**`, `.aider*` and tools that appear later. The list is
+   `.cursor/**`, `.cursorrules`, `.claude/**`, `.windsurfrules`, `.clinerules` (the file and
+   `.clinerules/**`), `.continue/**`, `.roo/**`, `.aider*` (e.g. `.aider.conf.yml`,
+   `.aiderignore`) and `**/CONVENTIONS.md`, at any depth and ignoring case. The kit's own and
+   the templates' `AGENTS.md` get no exception. A new symlink that points at one of those paths,
+   and a protected path that becomes a symlink (mode `100644` -> `120000` in `git diff --raw`),
+   are each a hard FAIL that no grant lifts (chains up to 8 hops, or a directory that contains
+   one). The list is code (`instruction-files.ts`) that the base-run job loads from the base
+   checkout; a PR cannot shorten it, and it has no config key. What still passes:
+   - Any other file an agent reads for rules that is not on the list: `.agent/skills/**`,
+     `CONTRIBUTING.md`, `README.md`, `.junie/**` and tools that appear later. The list is
      closed; adding to it is a kit change.
    - The content of a granted change. The grant proves that the owner approved the exact head,
      not that the new rules are safe (see item 2).
