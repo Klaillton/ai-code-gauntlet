@@ -26,6 +26,7 @@ Gherkin (human-owned)      -> behavior (protect-specs)
 OpenAPI (human-owned)      -> HTTP shape (protect-specs)
 package manifests          -> deps-lock (human grant)
 policy (CHANGE-4)          -> policy-base: config read from base; config/scripts/test+tsconfig+eslint configs/.github diff needs policy-change-approved
+agent instruction files    -> policy-base: AGENTS.md/CLAUDE.md/.cursor/.claude/... changes need policy-change-approved; symlinks to them always fail
 secrets / PII              -> secrets-scan (fail-closed; no ALLOW_SECRETS)
 domain isolation           -> arch-bound (no HTTP/UI/fs in src/domain)
 Playwright drivers         -> acceptance
@@ -138,7 +139,11 @@ config key fails without a human grant, except adding or altering `contract.case
 entries (D13); removing one needs the grant. Edits to `scripts/**`, test/mutation
 configs, `tsconfig*.json`, `eslint.config.*`, `.eslintrc*` and repo-root `.github/**`
 (workflows, composite actions, CODEOWNERS, dependabot.yml) need the same grant
-(`.prettierrc` is intentionally excluded, format only): PR label `policy-change-approved`
+(`.prettierrc` is intentionally excluded, format only), and so do agent instruction files
+(`**/AGENTS.md`, `**/CLAUDE.md`, `**/GEMINI.md`, `**/*.instructions.md`, `.cursor/**`, `.claude/**`,
+`.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md`, `.github/instructions/**`; any
+depth, any case; delete and rename included, no exception for the kit's own; a symlink to or at
+one is a hard fail no grant lifts, see [LIMITATIONS](./docs/LIMITATIONS.md) item 4): PR label `policy-change-approved`
 plus an APPROVED review by the repo OWNER on the exact head SHA (app-identity-2; `POLICY_CHANGE_APPROVED=1`
 on local runs only). A committed `allow*` counts only if already
 true in base. CI without a resolvable base fails; first adoption (config absent in
@@ -182,6 +187,8 @@ Todo is `strict` (D3 fail). The template is `lenient` (D3 warn).
 - ADR template light gate is **D14** (new/changed `docs/adr/**`; Discarded + Status; deletes fail — mark Superseded).
 - Security + Observability presence is **D15** (`docs/sdd/*.md` heading + ≥1 requirement; skip if `sdd: false`; lorem/TODO still passes).
 - Policy read from base is **CHANGE-4** (`policy-base`, built-in first step of verify; grant `policy-change-approved`).
+- Agent instruction files are protected by the same `policy-base` (phase 3; fixed list, see
+  [LIMITATIONS](./docs/LIMITATIONS.md) item 4).
 - **arch-bound** is wired (declared substitute for official dependency-cruiser).
 
 **Declared substitutes** (conscious choices, not unfinished Phase 2 work; see

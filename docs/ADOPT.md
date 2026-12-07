@@ -61,7 +61,7 @@ Greenfield `create` continua a copiar o template inteiro (já hardenado).
 
 | Gate            | Script                  | Função                                                                                              |
 | --------------- | ----------------------- | --------------------------------------------------------------------------------------------------- |
-| `policy-base`   | built-in no `verify`    | CHANGE-4: política do base; diff de config, `scripts/**`, teste/ts/eslint, `.github/**` exige grant |
+| `policy-base`   | built-in no `verify`    | CHANGE-4: política do base; diff de config, `scripts/**`, teste/ts/eslint, `.github/**` e ficheiros de instruções de agentes (`AGENTS.md`, `CLAUDE.md`, `.cursor/**`, …) exige grant; symlink para eles falha sempre |
 | `complexity`    | `npm run complexity`    | Cyclomatic max 10 em `src/domain`                                                                   |
 | `crap`          | `npm run crap`          | CRAP ≤ 8 em `src/domain` tocado (depois de unit+coverage)                                           |
 | `arch-bound`    | `npm run arch-bound`    | `src/domain` não importa HTTP/UI/fs                                                                 |
