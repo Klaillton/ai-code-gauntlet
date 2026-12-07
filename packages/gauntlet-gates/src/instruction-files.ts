@@ -6,7 +6,8 @@
  *    `**\/GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/**`,
  *    `**\/*.instructions.md`, `.cursor/**`, `.cursorrules`, `.claude/**`, `.windsurfrules`,
  *    `.clinerules` (file) and `.clinerules/**`, `.continue/**`, `.roo/**`, `.aider*`
- *    (e.g. `.aider.conf.yml`, `.aiderignore`), `**\/CONVENTIONS.md`.
+ *    (e.g. `.aider.conf.yml`, `.aiderignore`), `**\/CONVENTIONS.md`, `.junie/**`,
+ *    `.agent/skills/**`.
  * 2. Grant: the same `policy-change-approved` label + OWNER approve on the exact head SHA
  *    (app-identity-2). No new label.
  * 3. Same enforcer as `policy-base`; the list lives in this file, which the base-run job loads from
@@ -36,6 +37,8 @@ export const INSTRUCTION_PATH_PATTERNS: readonly string[] = [
   ".roo/**",
   ".aider*",
   "**/CONVENTIONS.md",
+  ".junie/**",
+  ".agent/skills/**",
 ];
 
 const INSTRUCTION_NAMES = new Set([
@@ -47,7 +50,14 @@ const INSTRUCTION_NAMES = new Set([
   ".clinerules",
   "conventions.md",
 ]);
-const INSTRUCTION_DIRS = new Set([".cursor", ".claude", ".clinerules", ".continue", ".roo"]);
+const INSTRUCTION_DIRS = new Set([
+  ".cursor",
+  ".claude",
+  ".clinerules",
+  ".continue",
+  ".roo",
+  ".junie",
+]);
 
 function segmentsOf(path: string): string[] {
   return path
@@ -75,6 +85,10 @@ export function isInstructionPath(repoRel: string): boolean {
   if (dirs.some((dir) => INSTRUCTION_DIRS.has(dir))) {
     return true;
   }
+  // `.agent/skills/**` only (not the rest of `.agent/**`).
+  if (dirs.some((dir, index) => dir === ".agent" && dirs[index + 1] === "skills")) {
+    return true;
+  }
   return dirs.some(
     (dir, index) =>
       dir === ".github" &&
@@ -83,7 +97,7 @@ export function isInstructionPath(repoRel: string): boolean {
   );
 }
 
-/** A directory whose contents are (all) protected: `.cursor`, `.claude`, `.clinerules`, `.continue`, `.roo`, `.github/instructions`. */
+/** A directory whose contents are (all) protected: `.cursor`, `.claude`, `.clinerules`, `.continue`, `.roo`, `.junie`, `.agent/skills`, `.github/instructions`. */
 export function isInstructionDir(dirRel: string): boolean {
   return isInstructionPath(`${dirRel}/x`);
 }

@@ -235,6 +235,20 @@ describe("agent instruction files: adversarial (Gate 2026-12-07)", () => {
     expectBlockedThenGranted(root, app, "docs/CONVENTIONS.md");
   });
 
+  it("junieDirectoryNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(root, ".junie", "guidelines.md"), "rules\n");
+    commitAll(root, ".junie");
+    expectBlockedThenGranted(root, app, ".junie/guidelines.md");
+  });
+
+  it("agentSkillsNeedsTheGrant", () => {
+    const { root, app } = fixture();
+    write(join(app, ".agent", "skills", "review.md"), "skill\n");
+    commitAll(root, ".agent/skills");
+    expectBlockedThenGranted(root, app, "app/.agent/skills/review.md");
+  });
+
   it("6 aListChangedInThePrIsIgnoredBecauseTheBaseEnforcerWins", () => {
     const { root, app } = fixture();
     const base = join(root, "app", "scripts");
@@ -370,6 +384,10 @@ describe("agent instruction files: edges", () => {
       "pkg/.aider/config.yml",
       "CONVENTIONS.md",
       "docs/Conventions.md",
+      ".junie/guidelines.md",
+      "pkg/.Junie/x.md",
+      ".agent/skills/review.md",
+      "pkg/.Agent/Skills/x.md",
     ]) {
       expect(isInstructionPath(path), path).toBe(true);
     }
@@ -395,6 +413,10 @@ describe("agent instruction files: edges", () => {
       "MYCONVENTIONS.md",
       "docs/conventions.md.bak",
       "CONTRIBUTING.md",
+      "junie/guidelines.md",
+      ".agent/references/workflow.md",
+      ".agent/skills.md",
+      "agent/skills/review.md",
     ]) {
       expect(isInstructionPath(path), path).toBe(false);
     }

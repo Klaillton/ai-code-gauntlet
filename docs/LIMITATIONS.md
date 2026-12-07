@@ -44,15 +44,16 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
    `.github/copilot-instructions.md`, `.github/instructions/**`, `**/*.instructions.md`,
    `.cursor/**`, `.cursorrules`, `.claude/**`, `.windsurfrules`, `.clinerules` (the file and
    `.clinerules/**`), `.continue/**`, `.roo/**`, `.aider*` (e.g. `.aider.conf.yml`,
-   `.aiderignore`) and `**/CONVENTIONS.md`, at any depth and ignoring case. The kit's own and
+   `.aiderignore`), `**/CONVENTIONS.md`, `.junie/**` and `.agent/skills/**`, at any depth and ignoring case. The kit's own and
    the templates' `AGENTS.md` get no exception. A new symlink that points at one of those paths,
    and a protected path that becomes a symlink (mode `100644` -> `120000` in `git diff --raw`),
    are each a hard FAIL that no grant lifts (chains up to 8 hops, or a directory that contains
    one). The list is code (`instruction-files.ts`) that the base-run job loads from the base
    checkout; a PR cannot shorten it, and it has no config key. What still passes:
-   - Any other file an agent reads for rules that is not on the list: `.agent/skills/**`,
-     `CONTRIBUTING.md`, `README.md`, `.junie/**` and tools that appear later. The list is
-     closed; adding to it is a kit change.
+   - Files that are not agent instruction files, even if a human reads them as rules:
+     `CONTRIBUTING.md` (kept off the list on purpose) and `README.md`. Tools that appear
+     later, and any other path an agent may read, stay unprotected until they are added
+     to the list. The list is closed; adding to it is a kit change.
    - The content of a granted change. The grant proves that the owner approved the exact head,
      not that the new rules are safe (see item 2).
    - Aliases that need a different file system: Windows 8.3 short names, NTFS streams or a case
