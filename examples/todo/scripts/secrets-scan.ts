@@ -97,11 +97,19 @@ const TOKEN_RULES: TokenRule[] = [
     message: "Slack incoming webhook",
   },
   {
+    rule: "sendgrid-key",
+    re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g,
+    message: "SendGrid API key",
+  },
+  {
     rule: "azure-access-key",
     re: /(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/=]{22,}/g,
     message: "Azure AccountKey or SharedAccessKey",
   },
 ];
+
+/** URL userinfo with a password (user, colon, password, at-sign). Group 1 is the password; placeholders are filtered like assignments. */
+const URL_CREDENTIALS_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"<>]+:([^\s/@'"<>]+)@[^\s/'"<>]+/gi;
 
 const ASSIGN_QUOTED_RE =
   /\b(password|passwd|secret|token|api[_-]?key|client[_-]?secret|auth[_-]?token|private[_-]?key|access[_-]?key|refresh[_-]?token)\b\s*[:=]\s*(['"`])([^'"`]{8,})\2/gi;
@@ -350,6 +358,14 @@ export function scanContent(text: string, rel: string): SecretFinding[] {
       continue;
     }
     push("hardcoded-secret", "Hardcoded secret assignment", match.index);
+  }
+
+  for (const match of text.matchAll(new RegExp(URL_CREDENTIALS_RE.source, "gi"))) {
+    const pass = match[1] ?? "";
+    if (isPlaceholderValue(pass) || pass.includes("{") || match.index === undefined) {
+      continue;
+    }
+    push("url-credentials", "URL with embedded credentials", match.index);
   }
 
   if (isPiiSurface(rel)) {
