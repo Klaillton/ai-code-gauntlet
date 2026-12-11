@@ -49,25 +49,46 @@ function repoRoot(cwd: string): string | undefined {
   return lines?.[0];
 }
 
-function matchGlob(rel: string, glob: string): boolean {
+const GLOB_META = /[.+^$(){}|[\]\\]/g;
+
+/**
+ * Glob to RegExp. "*" is any run of non-"/" characters, "?" one non-"/" character, "**" followed
+ * by "/" is zero or more directories, any other "**" is anything including "/". Every other
+ * character is literal. Any number of double-star segments works.
+ */
+function globToRegExp(pattern: string): RegExp {
+  let source = "";
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern.charAt(index);
+    if (char === "*" && pattern.charAt(index + 1) === "*") {
+      if (pattern.charAt(index + 2) === "/") {
+        source += "(?:.*/)?";
+        index += 2;
+      } else {
+        source += ".*";
+        index += 1;
+      }
+    } else if (char === "*") {
+      source += "[^/]*";
+    } else if (char === "?") {
+      source += "[^/]";
+    } else {
+      source += char.replace(GLOB_META, "\\$&");
+    }
+  }
+  return new RegExp("^" + source + "$");
+}
+
+export function matchGlob(rel: string, glob: string): boolean {
   const normalized = rel.split(sep).join("/");
   const pattern = glob.split(sep).join("/");
-  if (pattern.endsWith("/**/*.feature")) {
-    const prefix = pattern.slice(0, -"/**/*.feature".length);
-    const head = prefix === "" ? "features/" : prefix + "/";
-    return normalized.startsWith(head) && normalized.endsWith(".feature");
+  if (!/[*?]/.test(pattern)) {
+    return normalized === pattern || normalized.endsWith("/" + pattern);
   }
-  if (pattern.includes("**")) {
-    const [head, tail] = pattern.split("**");
-    const prefix = (head ?? "").replace(/\/$/, "");
-    const suffix = (tail ?? "").replace(/^\//, "");
-    const headOk =
-      prefix.length === 0 || normalized.startsWith(prefix + "/") || normalized === prefix;
-    const tailOk =
-      suffix.length === 0 || normalized.endsWith(suffix) || normalized.includes("/" + suffix);
-    return headOk && tailOk;
+  if (pattern.endsWith("/**") && normalized === pattern.slice(0, -3)) {
+    return true;
   }
-  return normalized === pattern || normalized.endsWith("/" + pattern);
+  return globToRegExp(pattern).test(normalized);
 }
 
 /** Grants (app-identity-2): committed config already true in base (CHANGE-4), else the human
