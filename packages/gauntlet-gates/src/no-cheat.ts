@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -11,8 +11,15 @@ export type CheatFinding = {
   message: string;
 };
 
-const CHEAT_RE =
-  /\b(?:test|it|describe)\.(?:skip|only)\s*\(|\b(?:xit|xdescribe|xtest)\s*\(|\bpending\s*\(/;
+/**
+ * Test-disabling markers: test|it|describe|suite followed by any modifier chain that ends in
+ * skip, only, skipIf, todo, fails or failing (test.concurrent.skip(, it.skipIf(c)(, it.todo(,
+ * test.fails(), plus xit / xdescribe / xtest and pending(. The modifier must be followed by a call,
+ * a chain, or the end of the expression, so a property path such as maven.test.skip inside a pom
+ * string is not a test marker.
+ */
+export const CHEAT_RE =
+  /\b(?:test|it|describe|suite)(?:\.\w+)*\.(?:skip|only|skipIf|todo|fails|failing)(?=\s*(?:[(.;,)\]]|$))|\b(?:xit|xdescribe|xtest)\s*\(|\bpending\s*\(/;
 
 const THRESHOLD_DISABLE_RE = /threshold|coverage/i;
 const DISABLE_RE = /\b(disable|disabled|skip|ignore|off)\b/i;
@@ -23,15 +30,29 @@ function posixRel(from: string, to: string): string {
   return relative(from, to).split(sep).join("/");
 }
 
-function walk(dir: string): string[] {
-  if (!existsSync(dir)) {
+/** Files under dir. Symlinks are never followed (a link can leave the tree or loop); they go to links. */
+function walk(dir: string, links: string[]): string[] {
+  let stat;
+  try {
+    stat = lstatSync(dir);
+  } catch {
+    return [];
+  }
+  if (stat.isSymbolicLink()) {
+    links.push(dir);
+    return [];
+  }
+  if (!stat.isDirectory()) {
     return [];
   }
   const out: string[] = [];
   for (const name of readdirSync(dir)) {
     const full = join(dir, name);
-    if (statSync(full).isDirectory()) {
-      out.push(...walk(full));
+    const entry = lstatSync(full);
+    if (entry.isSymbolicLink()) {
+      links.push(full);
+    } else if (entry.isDirectory()) {
+      out.push(...walk(full, links));
     } else {
       out.push(full);
     }
@@ -66,10 +87,18 @@ function scanCheats(cwd: string): CheatFinding[] {
   const findings: CheatFinding[] = [];
   const roots = ["tests", "e2e", "features", "src"];
   const extra = ["vitest.config.ts", "cucumber.cjs", "gauntlet.config.json"];
+  const links: string[] = [];
   const files = [
-    ...roots.flatMap((root) => walk(resolve(cwd, root))),
+    ...roots.flatMap((root) => walk(resolve(cwd, root), links)),
     ...extra.map((name) => resolve(cwd, name)).filter((file) => existsSync(file)),
   ];
+  for (const link of links) {
+    findings.push({
+      id: "D9",
+      severity: "warn",
+      message: "D9 symlink not followed, its target is not scanned: " + posixRel(cwd, link),
+    });
+  }
   for (const file of files) {
     if (!/\.(ts|js|cjs|feature|json)$/.test(file)) {
       continue;
