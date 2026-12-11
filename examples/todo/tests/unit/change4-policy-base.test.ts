@@ -507,6 +507,7 @@ describe("CHANGE-4 helpers", () => {
 const WORKFLOW_WITH_VERIFY = "name: verify\njobs:\n  t:\n    steps:\n      - run: npm run verify\n";
 const REAL_ENFORCER = resolve("scripts", "policy-base.ts");
 const REAL_GRANT = resolve("scripts", "human-grant.ts");
+const REAL_INSTRUCTIONS = resolve("scripts", "instruction-files.ts");
 const TSX = resolve("node_modules", "tsx", "dist", "cli.mjs");
 
 /** Base = real enforcer + workflow with a verify step; head neutralises both (adversarial). */
@@ -515,6 +516,7 @@ function neutralisedHead(): { root: string; app: string; headSha: string } {
   git(root, ["checkout", "-q", "main"]);
   copyFileSync(REAL_ENFORCER, join(app, "scripts", "policy-base.ts"));
   copyFileSync(REAL_GRANT, join(app, "scripts", "human-grant.ts"));
+  copyFileSync(REAL_INSTRUCTIONS, join(app, "scripts", "instruction-files.ts"));
   write(join(root, ".github", "workflows", "verify.yml"), WORKFLOW_WITH_VERIFY);
   commitAll(root, "base with enforcer");
   git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -716,6 +718,7 @@ describe("CHANGE-4 protected tooling paths (tsconfig, eslint, .github/**)", () =
     git(root, ["checkout", "-q", "main"]);
     copyFileSync(REAL_ENFORCER, join(app, "scripts", "policy-base.ts"));
     copyFileSync(REAL_GRANT, join(app, "scripts", "human-grant.ts"));
+    copyFileSync(REAL_INSTRUCTIONS, join(app, "scripts", "instruction-files.ts"));
     commitAll(root, "real enforcer in base");
     git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
     git(root, ["checkout", "-q", "-B", "feature"]);

@@ -15,16 +15,31 @@
  *   APPROVED review by the repo OWNER on the exact head SHA; locally, `POLICY_CHANGE_APPROVED=1`.
  *   A committed `allow*` / `approved` flag counts only when it is already true in base.
  *
+ * - Agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/**`, ... see `instruction-files.ts`)
+ *   at any depth need the same grant. Rename = delete + add, delete needs the grant. A symlink at
+ *   or resolving to such a path is a hard FAIL that no grant lifts. The list is code, loaded from
+ *   the base checkout by the base-run job; a PR cannot change it.
+ *
  * Authoritative enforcement is the BASE-run CI job (`.github/workflows/policy-base.yml`,
  * `pull_request_target` + push): base checkout, base deps, `--head <sha>` read as data.
  * The in-head run inside `npm run verify` is only a local fast check (head code can be edited).
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
-import { resolveHumanGrant } from "./human-grant.js";
+import { type GitHubFetch, resolveHumanGrant } from "./human-grant.js";
+import {
+  type ChangedEntry,
+  INSTRUCTION_PATH_PATTERNS,
+  type SymlinkDeps,
+  type TreeEntry,
+  SYMLINK_MODE,
+  isInstructionPath,
+  parseRawDiffZ,
+  symlinkViolations,
+} from "./instruction-files.js";
 
 export const POLICY_GRANT_ENV = "POLICY_CHANGE_APPROVED";
 export const POLICY_GRANT_LABEL = "policy-change-approved";
@@ -121,6 +136,7 @@ function readEvent(env: NodeJS.ProcessEnv): Record<string, unknown> | undefined 
 export function policyChangeAllowed(
   env: NodeJS.ProcessEnv = process.env,
   headRef?: string,
+  fetchJson?: GitHubFetch,
 ): {
   allowed: boolean;
   reason: string;
@@ -130,6 +146,7 @@ export function policyChangeAllowed(
     envFlag: POLICY_GRANT_ENV,
     env,
     ...(headRef === undefined ? {} : { headRef }),
+    ...(fetchJson === undefined ? {} : { fetchJson }),
   });
 }
 
@@ -475,24 +492,83 @@ export function isProtectedPolicyPath(repoRel: string, prefix: string): boolean 
   return [...TEST_CONFIG_RES, ...TOOL_CONFIG_RES].some((re) => re.test(name));
 }
 
-function changedFiles(cwd: string, range: string, headRef?: string): string[] | undefined {
-  const committed = gitLines(cwd, ["diff", "--name-only", range]);
-  if (committed === undefined) {
+function gitZ(cwd: string, args: string[]): string[] | undefined {
+  const out = git(cwd, args);
+  return out === undefined ? undefined : out.split("\0").filter((item) => item.length > 0);
+}
+
+/**
+ * Changed files base→head. `--no-renames`: a rename is a delete plus an add, so both sides are
+ * seen (default rename detection reports only the new name). `-z`: paths are never quoted.
+ */
+function changedEntries(cwd: string, range: string, headRef?: string): ChangedEntry[] | undefined {
+  const raw = git(cwd, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", range]);
+  if (raw === undefined) {
     return undefined;
   }
-  if (headRef !== undefined) {
-    // Base-run enforcer: the working tree is the base checkout; only base→head counts.
-    return [...new Set(committed)].sort((a, b) => a.localeCompare(b));
+  const byPath = new Map<string, ChangedEntry>();
+  for (const entry of parseRawDiffZ(raw)) {
+    byPath.set(entry.path, entry);
   }
-  const root = gitLines(cwd, ["rev-parse", "--show-toplevel"])?.[0] ?? cwd;
-  return [
-    ...new Set([
-      ...committed,
-      ...(gitLines(cwd, ["diff", "--name-only", "HEAD"]) ?? []),
-      ...(gitLines(cwd, ["diff", "--name-only", "--cached"]) ?? []),
-      ...(gitLines(root, ["ls-files", "--others", "--exclude-standard"]) ?? []),
-    ]),
-  ].sort((a, b) => a.localeCompare(b));
+  if (headRef === undefined) {
+    // Base-run enforcer reads only base→head. The local fast check also sees the working tree.
+    const root = gitLines(cwd, ["rev-parse", "--show-toplevel"])?.[0] ?? cwd;
+    const local = [
+      ...(gitZ(cwd, ["diff", "--name-only", "-z", "HEAD"]) ?? []),
+      ...(gitZ(cwd, ["diff", "--name-only", "-z", "--cached"]) ?? []),
+      ...(gitZ(root, ["ls-files", "-z", "--others", "--exclude-standard"]) ?? []),
+    ];
+    for (const path of new Set(local)) {
+      byPath.set(path, localEntry(root, path));
+    }
+  }
+  return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function headModeOf(root: string, path: string): string {
+  const line = git(root, ["ls-tree", "--full-tree", "-z", "HEAD", "--", path])?.split("\0")[0];
+  const match = line ? /^(\d+) /.exec(line) : null;
+  return match?.[1] ?? "000000";
+}
+
+function localEntry(root: string, path: string): ChangedEntry {
+  const oldMode = headModeOf(root, path);
+  try {
+    const abs = resolve(root, path);
+    if (lstatSync(abs).isSymbolicLink()) {
+      return {
+        path,
+        status: "W",
+        oldMode,
+        newMode: SYMLINK_MODE,
+        newSha: "",
+        target: readlinkSync(abs),
+      };
+    }
+    return { path, status: "W", oldMode, newMode: "100644", newSha: "" };
+  } catch {
+    return { path, status: "W", oldMode, newMode: "000000", newSha: "" };
+  }
+}
+
+function symlinkDeps(cwd: string, headRef: string): SymlinkDeps {
+  return {
+    lookup: (path): TreeEntry | undefined => {
+      const line = git(cwd, ["ls-tree", "--full-tree", "-z", headRef, "--", path])?.split("\0")[0];
+      const match = line ? /^(\d+) (\w+) ([0-9a-f]+)\t(.*)$/s.exec(line) : null;
+      if (!match || match[4] !== path) {
+        return undefined;
+      }
+      return { mode: match[1] ?? "", type: match[2] ?? "", sha: match[3] ?? "" };
+    },
+    readBlob: (sha) =>
+      /^[0-9a-f]{40,64}$/.test(sha) ? git(cwd, ["cat-file", "blob", sha]) : undefined,
+    listTree: (dir) => {
+      const spec = dir === "" ? headRef : `${headRef}:${dir}`;
+      const files = gitZ(cwd, ["ls-tree", "--full-tree", "-r", "--name-only", "-z", spec]);
+      return files?.map((file) => (dir === "" ? file : `${dir}/${file}`));
+    },
+  };
 }
 
 function fail(message: string): PolicyFinding {
@@ -566,6 +642,8 @@ export type PolicyRunOptions = {
    * gate checks the working tree (local fast check inside `npm run verify`).
    */
   headRef?: string;
+  /** Injected for tests; defaults to the live GitHub API (CI) or the local env flag. */
+  fetchJson?: GitHubFetch;
 };
 
 export function runPolicyBase(
@@ -573,7 +651,7 @@ export function runPolicyBase(
   env: NodeJS.ProcessEnv = process.env,
   options: PolicyRunOptions = {},
 ): { ok: boolean; findings: PolicyFinding[] } {
-  const { headRef } = options;
+  const { headRef, fetchJson } = options;
   const done = (findings: PolicyFinding[]) => {
     const ok = findings.every((finding) => finding.severity !== "fail");
     writeReport(cwd, ok, findings);
@@ -594,7 +672,7 @@ export function runPolicyBase(
   } catch (error) {
     return done([fail(`policy-base: cannot read ${CONFIG_FILE}: ${(error as Error).message}`)]);
   }
-  const granted = policyChangeAllowed(env, headRef);
+  const granted = policyChangeAllowed(env, headRef, fetchJson);
   const { base, baseConfig, findings } = checkBase(cwd, env, granted);
   if (!base || !baseConfig) {
     return done(findings);
@@ -622,12 +700,14 @@ export function runPolicyBase(
   }
 
   const range = `${base.ref}${base.sep}${headRef ?? "HEAD"}`;
-  const files = changedFiles(cwd, range, headRef);
-  if (files === undefined) {
+  const entries = changedEntries(cwd, range, headRef);
+  if (entries === undefined) {
     findings.push(fail(`policy-base: git diff ${range} failed; cannot prove protected paths.`));
     return done(findings);
   }
-  const touched = files.filter((file) => isProtectedPolicyPath(file, prefix));
+  const touched = entries
+    .map((entry) => entry.path)
+    .filter((file) => isProtectedPolicyPath(file, prefix));
   if (touched.length > 0) {
     findings.push(
       granted.allowed
@@ -639,10 +719,44 @@ export function runPolicyBase(
           ),
     );
   }
+  findings.push(...instructionFindings(cwd, entries, headRef ?? "HEAD", base.ref, granted));
   if (findings.length === 0) {
     findings.push(info(`policy-base: policy identical to base ${base.ref} (${base.via}).`));
   }
   return done(findings);
+}
+
+function instructionFindings(
+  cwd: string,
+  entries: readonly ChangedEntry[],
+  head: string,
+  baseRef: string,
+  granted: { allowed: boolean; reason: string },
+): PolicyFinding[] {
+  const findings: PolicyFinding[] = [];
+  const hard = symlinkViolations(entries, symlinkDeps(cwd, head));
+  if (hard.length > 0) {
+    findings.push(
+      fail(
+        `policy-base: symlink to or at agent instruction files (no grant can lift this): ${hard.join("; ")}.`,
+      ),
+    );
+  }
+  const instructions = entries
+    .filter((entry) => isInstructionPath(entry.path))
+    .map((entry) => `${entry.path} (${entry.newMode === "000000" ? "deleted" : entry.status})`);
+  if (instructions.length > 0) {
+    findings.push(
+      granted.allowed
+        ? info(
+            `policy-base: agent instruction files granted via ${granted.reason}: ${instructions.join(", ")}`,
+          )
+        : fail(
+            `policy-base: agent instruction files changed vs base ${baseRef} without human grant: ${instructions.join(", ")} (protected: ${INSTRUCTION_PATH_PATTERNS.join(", ")}). ${GRANT_HINT} Grant check: ${granted.reason}.`,
+          ),
+    );
+  }
+  return findings;
 }
 
 function writeReport(cwd: string, ok: boolean, findings: PolicyFinding[]): void {
