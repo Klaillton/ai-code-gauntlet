@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { loadConfig, type Strictness } from "./inventory.js";
+import { gitExecutable } from "./changed-files.js";
 
 export type CheatFinding = {
   id: "D9";
@@ -62,7 +63,7 @@ function walk(dir: string, links: string[]): string[] {
 
 function gitShow(cwd: string, spec: string): string | undefined {
   try {
-    return execFileSync("git", ["show", spec], {
+    return execFileSync(gitExecutable(), ["show", spec], {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

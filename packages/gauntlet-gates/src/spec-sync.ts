@@ -26,7 +26,7 @@ import {
   normalizePath,
   routeKey,
 } from "./inventory.js";
-import { changedPaths } from "./changed-files.js";
+import { changedPaths, gitExecutable } from "./changed-files.js";
 
 export type DriftId =
   "D1" | "D2" | "D3" | "D5" | "D6" | "D8" | "D9" | "D10" | "D11" | "D13" | "allowlist";
@@ -721,7 +721,7 @@ function checkD8(inventory: Inventory): Finding[] {
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -749,7 +749,7 @@ function repoRoot(cwd: string): string | undefined {
 
 function gitShow(cwd: string, ref: string, repoRelPath: string): string | undefined {
   try {
-    return execFileSync("git", ["show", `${ref}:${repoRelPath}`], {
+    return execFileSync(gitExecutable(), ["show", `${ref}:${repoRelPath}`], {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

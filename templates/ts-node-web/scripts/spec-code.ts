@@ -13,7 +13,7 @@ import process from "node:process";
 import { resolveHumanGrant } from "./human-grant.js";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
 import { isImplementationPath, matchGlob } from "./holes-review.js";
-import { changedPaths } from "./changed-files.js";
+import { changedPaths, gitExecutable } from "./changed-files.js";
 
 export type SpecCodeFinding = {
   id: "CHANGE-3" | "spec-code";
@@ -48,7 +48,7 @@ function posixRel(from: string, to: string): string {
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

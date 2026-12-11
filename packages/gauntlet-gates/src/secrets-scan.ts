@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { loadConfig } from "./inventory.js";
+import { gitExecutable } from "./changed-files.js";
 
 export type SecretFinding = {
   id: "secrets-scan";
@@ -147,7 +148,7 @@ function posixRel(from: string, to: string): string {
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

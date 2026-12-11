@@ -6,7 +6,7 @@ import process from "node:process";
 import ts from "typescript";
 import { collectFunctions, type FunctionComplexity } from "./complexity.js";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
-import { changedPaths } from "./changed-files.js";
+import { changedPaths, gitExecutable } from "./changed-files.js";
 
 export type CrapFinding = {
   id: "crap";
@@ -44,7 +44,7 @@ function posixRel(from: string, to: string): string {
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

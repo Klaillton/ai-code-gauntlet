@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import process from "node:process";
 
 /**
  * Changed-file listing shared by the diff-based gates.
@@ -16,9 +19,39 @@ export type RawDiffEntry = {
   newMode: string;
 };
 
+/**
+ * First executable named git (git.exe on Windows) found in the PATH entries, as an absolute path.
+ * execFile of a bare "git" searches PATH on every call (Sonar typescript:S4036); resolving once
+ * keeps every gate on the same binary. Falls back to the bare name when PATH has none.
+ */
+export function resolveGitExecutable(
+  pathEnv: string,
+  platform: string,
+  exists: (candidate: string) => boolean = existsSync,
+): string {
+  const name = platform === "win32" ? "git.exe" : "git";
+  for (const dir of pathEnv.split(delimiter)) {
+    if (dir.length === 0) {
+      continue;
+    }
+    const candidate = join(dir, name);
+    if (exists(candidate)) {
+      return candidate;
+    }
+  }
+  return name;
+}
+
+let gitBinary: string | undefined;
+
+export function gitExecutable(): string {
+  gitBinary ??= resolveGitExecutable(process.env.PATH ?? "", process.platform);
+  return gitBinary;
+}
+
 export function gitOutput(cwd: string, args: string[]): string | undefined {
   try {
-    return execFileSync("git", args, {
+    return execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

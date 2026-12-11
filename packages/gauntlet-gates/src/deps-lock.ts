@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { resolveHumanGrant } from "./human-grant.js";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
-import { changedPaths } from "./changed-files.js";
+import { changedPaths, gitExecutable } from "./changed-files.js";
 
 export type DepsFinding = {
   id: "deps-lock";
@@ -30,7 +30,7 @@ function prBaseDiffs(cwd: string): string[] {
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
