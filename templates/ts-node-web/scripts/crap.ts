@@ -6,6 +6,7 @@ import process from "node:process";
 import ts from "typescript";
 import { collectFunctions, type FunctionComplexity } from "./complexity.js";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
+import { changedPaths } from "./changed-files.js";
 
 export type CrapFinding = {
   id: "crap";
@@ -63,8 +64,8 @@ function prBaseDiffs(cwd: string): string[] {
     return [];
   }
   return [
-    ...(gitLines(cwd, ["diff", "--name-only", `origin/${base}...HEAD`]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", `${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`origin/${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`${base}...HEAD`]) ?? []),
   ];
 }
 
@@ -122,19 +123,22 @@ function isDomainTs(rel: string, includeRel: string): boolean {
   );
 }
 
-function changedDomainRels(cwd: string, includeRel: string): { rels: string[]; git: boolean } {
+export function changedDomainRels(
+  cwd: string,
+  includeRel: string,
+): { rels: string[]; git: boolean } {
   const root = repoRoot(cwd);
   if (!root) {
     return { rels: [], git: false };
   }
   const prefix = posixRel(root, cwd);
   const names = new Set<string>([
-    ...(gitLines(cwd, ["diff", "--name-only", "HEAD"]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", "--cached"]) ?? []),
+    ...(changedPaths(cwd, ["HEAD"]) ?? []),
+    ...(changedPaths(cwd, ["--cached"]) ?? []),
     ...(includeGitBranchDivergence()
       ? [
-          ...(gitLines(cwd, ["diff", "--name-only", "origin/main...HEAD"]) ?? []),
-          ...(gitLines(cwd, ["diff", "--name-only", "main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["origin/main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["main...HEAD"]) ?? []),
           ...prBaseDiffs(cwd),
         ]
       : []),

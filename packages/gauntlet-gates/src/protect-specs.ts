@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { resolveHumanGrant } from "./human-grant.js";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
+import { changedPaths } from "./changed-files.js";
 
 export type ProtectFinding = {
   id: "protect-specs";
@@ -22,8 +23,8 @@ function prBaseDiffs(cwd: string): string[] {
     return [];
   }
   return [
-    ...(gitLines(cwd, ["diff", "--name-only", `origin/${base}...HEAD`]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", `${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`origin/${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`${base}...HEAD`]) ?? []),
   ];
 }
 
@@ -114,12 +115,12 @@ export function runProtectSpecs(cwd = process.cwd()): {
 
   const prefix = posixRel(root, cwd);
   const changed = new Set<string>([
-    ...(gitLines(cwd, ["diff", "--name-only", "HEAD"]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", "--cached"]) ?? []),
+    ...(changedPaths(cwd, ["HEAD"]) ?? []),
+    ...(changedPaths(cwd, ["--cached"]) ?? []),
     ...(includeGitBranchDivergence()
       ? [
-          ...(gitLines(cwd, ["diff", "--name-only", "origin/main...HEAD"]) ?? []),
-          ...(gitLines(cwd, ["diff", "--name-only", "main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["origin/main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["main...HEAD"]) ?? []),
           ...prBaseDiffs(cwd),
         ]
       : []),

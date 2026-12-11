@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import ts from "typescript";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
+import { changedPaths } from "./changed-files.js";
 
 /**
  * Stryker-equivalent mutation gate for src/domain.
@@ -174,8 +175,8 @@ function prBaseDiffs(cwd: string): string[] {
     return [];
   }
   return [
-    ...(gitLines(cwd, ["diff", "--name-only", `origin/${base}...HEAD`]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", `${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`origin/${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`${base}...HEAD`]) ?? []),
   ];
 }
 
@@ -209,12 +210,12 @@ export function listGitChangedRels(cwd: string): string[] {
   }
   const prefix = posixRel(root, cwd);
   const names = new Set<string>([
-    ...(gitLines(cwd, ["diff", "--name-only", "HEAD"]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", "--cached"]) ?? []),
+    ...(changedPaths(cwd, ["HEAD"]) ?? []),
+    ...(changedPaths(cwd, ["--cached"]) ?? []),
     ...(includeGitBranchDivergence()
       ? [
-          ...(gitLines(cwd, ["diff", "--name-only", "origin/main...HEAD"]) ?? []),
-          ...(gitLines(cwd, ["diff", "--name-only", "main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["origin/main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["main...HEAD"]) ?? []),
           ...prBaseDiffs(cwd),
         ]
       : []),
