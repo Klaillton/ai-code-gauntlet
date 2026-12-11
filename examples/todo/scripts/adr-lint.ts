@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
 import { matchGlob, parseMarkdownSections } from "./holes-review.js";
+import { gitExecutable } from "./changed-files.js";
 
 export type AdrFinding = {
   id: "D14" | "adr-lint";
@@ -45,7 +46,7 @@ function posixRel(from: string, to: string): string {
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -69,8 +70,8 @@ function prBaseNameStatus(cwd: string): string[] {
     return [];
   }
   return [
-    ...(gitLines(cwd, ["diff", "--name-status", `origin/${base}...HEAD`]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-status", `${base}...HEAD`]) ?? []),
+    ...(gitLines(cwd, ["diff", "--name-status", "--no-renames", `origin/${base}...HEAD`]) ?? []),
+    ...(gitLines(cwd, ["diff", "--name-status", "--no-renames", `${base}...HEAD`]) ?? []),
   ];
 }
 
@@ -339,12 +340,12 @@ function parseNameStatusLine(line: string): { status: string; path: string } | u
 
 function collectNameStatus(cwd: string): { status: string; path: string }[] {
   const lines = new Set<string>([
-    ...(gitLines(cwd, ["diff", "--name-status", "HEAD"]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-status", "--cached"]) ?? []),
+    ...(gitLines(cwd, ["diff", "--name-status", "--no-renames", "HEAD"]) ?? []),
+    ...(gitLines(cwd, ["diff", "--name-status", "--no-renames", "--cached"]) ?? []),
     ...(includeGitBranchDivergence()
       ? [
-          ...(gitLines(cwd, ["diff", "--name-status", "origin/main...HEAD"]) ?? []),
-          ...(gitLines(cwd, ["diff", "--name-status", "main...HEAD"]) ?? []),
+          ...(gitLines(cwd, ["diff", "--name-status", "--no-renames", "origin/main...HEAD"]) ?? []),
+          ...(gitLines(cwd, ["diff", "--name-status", "--no-renames", "main...HEAD"]) ?? []),
           ...prBaseNameStatus(cwd),
         ]
       : []),

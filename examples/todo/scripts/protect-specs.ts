@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { resolveHumanGrant } from "./human-grant.js";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
+import { changedPaths, gitExecutable } from "./changed-files.js";
+import { matchGlob } from "./glob-match.js";
+
+export { matchGlob };
 
 export type ProtectFinding = {
   id: "protect-specs";
@@ -22,14 +26,14 @@ function prBaseDiffs(cwd: string): string[] {
     return [];
   }
   return [
-    ...(gitLines(cwd, ["diff", "--name-only", `origin/${base}...HEAD`]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", `${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`origin/${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`${base}...HEAD`]) ?? []),
   ];
 }
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -46,27 +50,6 @@ function gitLines(cwd: string, args: string[]): string[] | undefined {
 function repoRoot(cwd: string): string | undefined {
   const lines = gitLines(cwd, ["rev-parse", "--show-toplevel"]);
   return lines?.[0];
-}
-
-function matchGlob(rel: string, glob: string): boolean {
-  const normalized = rel.split(sep).join("/");
-  const pattern = glob.split(sep).join("/");
-  if (pattern.endsWith("/**/*.feature")) {
-    const prefix = pattern.slice(0, -"/**/*.feature".length);
-    const head = prefix === "" ? "features/" : prefix + "/";
-    return normalized.startsWith(head) && normalized.endsWith(".feature");
-  }
-  if (pattern.includes("**")) {
-    const [head, tail] = pattern.split("**");
-    const prefix = (head ?? "").replace(/\/$/, "");
-    const suffix = (tail ?? "").replace(/^\//, "");
-    const headOk =
-      prefix.length === 0 || normalized.startsWith(prefix + "/") || normalized === prefix;
-    const tailOk =
-      suffix.length === 0 || normalized.endsWith(suffix) || normalized.includes("/" + suffix);
-    return headOk && tailOk;
-  }
-  return normalized === pattern || normalized.endsWith("/" + pattern);
 }
 
 /** Grants (app-identity-2): committed config already true in base (CHANGE-4), else the human
@@ -114,12 +97,12 @@ export function runProtectSpecs(cwd = process.cwd()): {
 
   const prefix = posixRel(root, cwd);
   const changed = new Set<string>([
-    ...(gitLines(cwd, ["diff", "--name-only", "HEAD"]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", "--cached"]) ?? []),
+    ...(changedPaths(cwd, ["HEAD"]) ?? []),
+    ...(changedPaths(cwd, ["--cached"]) ?? []),
     ...(includeGitBranchDivergence()
       ? [
-          ...(gitLines(cwd, ["diff", "--name-only", "origin/main...HEAD"]) ?? []),
-          ...(gitLines(cwd, ["diff", "--name-only", "main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["origin/main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["main...HEAD"]) ?? []),
           ...prBaseDiffs(cwd),
         ]
       : []),
