@@ -253,7 +253,7 @@ describe("agent instruction files: adversarial (Gate 2026-12-07)", () => {
     const { root, app } = fixture();
     const base = join(root, "app", "scripts");
     git(root, ["checkout", "-q", "main"]);
-    for (const name of ["policy-base.ts", "human-grant.ts", "instruction-files.ts"]) {
+    for (const name of ["policy-base.ts", "human-grant.ts", "instruction-files.ts", "changed-files.ts"]) {
       copyFileSync(resolve("scripts", name), join(base, name));
     }
     commitAll(root, "real enforcer in base");

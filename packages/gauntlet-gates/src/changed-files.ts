@@ -13,10 +13,13 @@ import process from "node:process";
  */
 export type RawDiffEntry = {
   path: string;
-  /** git status letter: A, M, D, T, ... */
+  /** git status letter (A, M, D, T, ...), or `W` for a local, uncommitted file. */
   status: string;
+  /** Mode in the base/old side; `000000` is a new path, `100644` a regular file. */
   oldMode: string;
+  /** Mode in the head side; `120000` is a symlink, `000000` a deletion. */
   newMode: string;
+  newSha: string;
 };
 
 /**
@@ -81,6 +84,7 @@ export function parseRawDiffZ(out: string): RawDiffEntry[] {
       status: (fields[4] ?? "").charAt(0),
       oldMode: fields[0] ?? "",
       newMode: fields[1] ?? "",
+      newSha: fields[3] ?? "",
     });
   }
   return entries;

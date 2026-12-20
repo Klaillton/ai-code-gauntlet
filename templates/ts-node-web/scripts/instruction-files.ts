@@ -18,6 +18,7 @@
  * 5. No exception for the kit's own or the templates' AGENTS.md.
  */
 import { posix } from "node:path";
+import { type RawDiffEntry, parseRawDiffZ } from "./changed-files.js";
 
 /** Human-readable list, shown in findings and docs. Keep in sync with `isInstructionPath`. */
 export const INSTRUCTION_PATH_PATTERNS: readonly string[] = [
@@ -102,44 +103,12 @@ export function isInstructionDir(dirRel: string): boolean {
   return isInstructionPath(`${dirRel}/x`);
 }
 
-export type ChangedEntry = {
-  path: string;
-  /** git status letter (A, M, D, T, ...), or `W` for a local, uncommitted file. */
-  status: string;
-  /** Mode in the base/old side; `000000` is a new path, `100644` a regular file. */
-  oldMode: string;
-  /** Mode in the head side; `120000` is a symlink, `000000` a deletion. */
-  newMode: string;
-  newSha: string;
+export type ChangedEntry = RawDiffEntry & {
   /** Symlink target already known (local uncommitted files); otherwise read from `newSha`. */
   target?: string;
 };
 
-/** Parse `git diff --raw -z --no-renames --no-abbrev` (no path quoting, renames split in two). */
-export function parseRawDiffZ(out: string): ChangedEntry[] {
-  const tokens = out.split("\0");
-  const entries: ChangedEntry[] = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    const meta = tokens[index];
-    if (!meta?.startsWith(":")) {
-      continue;
-    }
-    const fields = meta.slice(1).split(" ");
-    const path = tokens[index + 1];
-    index += 1;
-    if (path === undefined || path.length === 0 || fields.length < 5) {
-      continue;
-    }
-    entries.push({
-      path,
-      status: (fields[4] ?? "").charAt(0),
-      oldMode: fields[0] ?? "",
-      newMode: fields[1] ?? "",
-      newSha: fields[3] ?? "",
-    });
-  }
-  return entries;
-}
+export { parseRawDiffZ };
 
 export type TreeEntry = { mode: string; type: string; sha: string };
 

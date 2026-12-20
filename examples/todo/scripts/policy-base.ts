@@ -25,10 +25,10 @@
  * The in-head run inside `npm run verify` is only a local fast check (head code can be edited).
  */
 import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
-import { basename, delimiter, join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
+import { gitOutput, parseRawDiffZ } from "./changed-files.js";
 import { type GitHubFetch, resolveHumanGrant } from "./human-grant.js";
 import {
   type ChangedEntry,
@@ -37,7 +37,6 @@ import {
   type TreeEntry,
   SYMLINK_MODE,
   isInstructionPath,
-  parseRawDiffZ,
   symlinkViolations,
 } from "./instruction-files.js";
 
@@ -68,39 +67,7 @@ export type ConfigChange = {
   exempt: boolean;
 };
 
-let gitBinary: string | undefined;
-
-/** Absolute git binary. execFile of a bare "git" searches PATH (Sonar typescript:S4036). */
-function gitExecutable(): string {
-  if (gitBinary !== undefined) {
-    return gitBinary;
-  }
-  const name = process.platform === "win32" ? "git.exe" : "git";
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (dir.length === 0) {
-      continue;
-    }
-    const candidate = join(dir, name);
-    if (existsSync(candidate)) {
-      gitBinary = candidate;
-      return candidate;
-    }
-  }
-  gitBinary = name;
-  return gitBinary;
-}
-
-function git(cwd: string, args: string[]): string | undefined {
-  try {
-    return execFileSync(gitExecutable(), args, {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return undefined;
-  }
-}
+const git = gitOutput;
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   const out = git(cwd, args);
