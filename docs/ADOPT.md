@@ -105,13 +105,15 @@ Verify falha se o diff tocar specs protegidos **a menos que** um destes exista:
 
 1. `ALLOW_SPEC_EDIT=1` (documentar no PR; **não** env permanente no CI)
 2. `allowSpecEdit: true` já no config do **base** (default **false**; flipar no PR não vale — CHANGE-4)
-3. Label de PR **`specs-approved`** — o workflow exporta `ALLOW_SPEC_EDIT=1` só nesse caso
+3. Em CI: label de PR **`specs-approved`** + review APPROVED do OWNER do repo no head SHA exato.
+   A label só nomeia o grant; o workflow não a converte em `ALLOW_SPEC_EDIT`.
 
 ### Deps (`deps-lock`, quando presente)
 
 1. `ALLOW_DEPS_EDIT=1`
 2. `allowDepsEdit: true` já no config do **base** (default **false**; flipar no PR não vale — CHANGE-4)
-3. Label de PR **`deps-approved`**
+3. Em CI: label de PR **`deps-approved`** + review APPROVED do OWNER do repo no head SHA exato.
+   A label só nomeia o grant.
 
 Pushes a `main` e PRs sem label continuam fail-closed no **working tree**.
 Em evento `push` para `main`/`master`, protect-specs e deps-lock **não**
@@ -124,7 +126,9 @@ vem do PR mergeado porque policy-base diffa `github.event.before..HEAD`. Detalhe
 ### Política (`policy-base`, CHANGE-4)
 
 1. `POLICY_CHANGE_APPROVED=1`
-2. Label de PR **`policy-change-approved`** — o workflow exporta `POLICY_CHANGE_APPROVED=1`; em push lê a label do PR mergeado
+2. Em CI: label de PR **`policy-change-approved`** + review APPROVED do OWNER do repo no head SHA exato.
+   Em push, o grant vem do PR mergeado (a label desse PR + o review no head desse PR). A env
+   `POLICY_CHANGE_APPROVED` só vale numa execução local; o enforcer atual ignora-a dentro do Actions.
 
 Não há grant por config commitada. **Primeira adoção** (config ausente no base): falha sem esse grant;
 com ele, vale o config do head e todo `allow*` / `approved` fica `false`. Local sem `origin/main`:
@@ -132,9 +136,10 @@ falha, salvo `POLICY_CHANGE_APPROVED=1` humano. O policy-base dentro do `verify`
 rápido (código do head). O **enforcer autoritativo** é o job do base
 `.github/workflows/policy-base.yml` (`pull_request_target` + push em main): checkout e deps do
 base, head só como dado (`git fetch`), `scripts/policy-base.ts --head <sha>` do base. Em push,
-`git worktree` em `github.event.before`. Residual conhecido: agentes usam a identidade do owner
-no `gh`, então label/env ainda não provam origem humana, e o job só bloqueia de verdade quando
-for status required no ruleset (ver ADR, CHANGE-4).
+`git worktree` em `github.event.before`. Residual conhecido: enquanto o token do owner for
+partilhado com agentes, quem o detém pode pôr `GAUNTLET_SHARED_TOKEN_LOGINS` a `none` e fazer
+contar o review desse login (ver [LIMITATIONS](./LIMITATIONS.md) item 1). O job só bloqueia de
+verdade quando for status required no ruleset (ver ADR, CHANGE-4).
 
 ### Secrets (`secrets-scan`)
 
