@@ -26,6 +26,7 @@ import {
   normalizePath,
   routeKey,
 } from "./inventory.js";
+import { changedPaths, gitExecutable } from "./changed-files.js";
 
 export type DriftId =
   "D1" | "D2" | "D3" | "D5" | "D6" | "D8" | "D9" | "D10" | "D11" | "D13" | "allowlist";
@@ -720,7 +721,7 @@ function checkD8(inventory: Inventory): Finding[] {
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -748,7 +749,7 @@ function repoRoot(cwd: string): string | undefined {
 
 function gitShow(cwd: string, ref: string, repoRelPath: string): string | undefined {
   try {
-    return execFileSync("git", ["show", `${ref}:${repoRelPath}`], {
+    return execFileSync(gitExecutable(), ["show", `${ref}:${repoRelPath}`], {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -840,15 +841,15 @@ function withPrefix(prefix: string, rel: string): string {
   return prefix ? `${prefix}/${rel}` : rel;
 }
 
-function collectChangedFiles(cwd: string): string[] {
+export function collectChangedFiles(cwd: string): string[] {
   const names = [
-    ...(gitLines(cwd, ["diff", "--name-only", "HEAD"]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", "--cached"]) ?? []),
+    ...(changedPaths(cwd, ["HEAD"]) ?? []),
+    ...(changedPaths(cwd, ["--cached"]) ?? []),
   ];
   if (includeGitBranchDivergence()) {
     names.push(
-      ...(gitLines(cwd, ["diff", "--name-only", "origin/main...HEAD"]) ?? []),
-      ...(gitLines(cwd, ["diff", "--name-only", "main...HEAD"]) ?? []),
+      ...(changedPaths(cwd, ["origin/main...HEAD"]) ?? []),
+      ...(changedPaths(cwd, ["main...HEAD"]) ?? []),
     );
   }
   return [...new Set(names.map((file) => file.split(sep).join("/")).filter(Boolean))];
@@ -1099,8 +1100,8 @@ function checkD6(inventory: Inventory): Finding[] {
     const mergeBase = baseRef ? gitLines(cwd, ["merge-base", baseRef, "HEAD"])?.[0] : undefined;
 
     const dirtyVsHead = Boolean(
-      (gitLines(cwd, ["diff", "--name-only", "HEAD", "--", appRel]) ?? []).length ||
-      (gitLines(cwd, ["diff", "--name-only", "--cached", "--", appRel]) ?? []).length,
+      (changedPaths(cwd, ["HEAD", "--", appRel]) ?? []).length ||
+      (changedPaths(cwd, ["--cached", "--", appRel]) ?? []).length,
     );
     // Working-tree edits: compare to HEAD. Committed PR edits: compare to merge-base.
     const base = dirtyVsHead ? "HEAD" : (mergeBase ?? "HEAD");

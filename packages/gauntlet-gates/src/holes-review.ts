@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { resolveHumanGrant } from "./human-grant.js";
 import { includeGitBranchDivergence, loadConfig } from "./inventory.js";
+import { changedPaths, gitExecutable } from "./changed-files.js";
+import { matchGlob } from "./glob-match.js";
+
+export { matchGlob };
 
 export type HolesFinding = {
   id: "D12" | "holes-review";
@@ -42,14 +46,14 @@ function prBaseDiffs(cwd: string): string[] {
     return [];
   }
   return [
-    ...(gitLines(cwd, ["diff", "--name-only", `origin/${base}...HEAD`]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", `${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`origin/${base}...HEAD`]) ?? []),
+    ...(changedPaths(cwd, [`${base}...HEAD`]) ?? []),
   ];
 }
 
 function gitLines(cwd: string, args: string[]): string[] | undefined {
   try {
-    const out = execFileSync("git", args, {
+    const out = execFileSync(gitExecutable(), args, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -65,31 +69,6 @@ function gitLines(cwd: string, args: string[]): string[] | undefined {
 
 function repoRoot(cwd: string): string | undefined {
   return gitLines(cwd, ["rev-parse", "--show-toplevel"])?.[0];
-}
-
-/** Minimal glob matcher for implementation and holes-review artifact globs. */
-export function matchGlob(rel: string, glob: string): boolean {
-  const normalized = rel.split(sep).join("/");
-  const pattern = glob.split(sep).join("/");
-  if (pattern.endsWith("/**")) {
-    const prefix = pattern.slice(0, -3).replace(/\/$/, "");
-    return normalized === prefix || normalized.startsWith(prefix + "/");
-  }
-  if (pattern.includes("**")) {
-    const [head, tail] = pattern.split("**");
-    const prefix = (head ?? "").replace(/\/$/, "");
-    const suffix = (tail ?? "").replace(/^\//, "");
-    const headOk =
-      prefix.length === 0 || normalized.startsWith(prefix + "/") || normalized === prefix;
-    let tailOk = suffix.length === 0;
-    if (!tailOk && suffix.startsWith("*.")) {
-      tailOk = normalized.endsWith(suffix.slice(1));
-    } else if (!tailOk) {
-      tailOk = normalized.endsWith(suffix) || normalized.includes("/" + suffix);
-    }
-    return headOk && tailOk;
-  }
-  return normalized === pattern || normalized.endsWith("/" + pattern);
 }
 
 export function isImplementationPath(
@@ -320,12 +299,12 @@ export function runHolesReview(cwd = process.cwd()): {
 
   const prefix = posixRel(root, cwd);
   const changed = new Set<string>([
-    ...(gitLines(cwd, ["diff", "--name-only", "HEAD"]) ?? []),
-    ...(gitLines(cwd, ["diff", "--name-only", "--cached"]) ?? []),
+    ...(changedPaths(cwd, ["HEAD"]) ?? []),
+    ...(changedPaths(cwd, ["--cached"]) ?? []),
     ...(includeGitBranchDivergence()
       ? [
-          ...(gitLines(cwd, ["diff", "--name-only", "origin/main...HEAD"]) ?? []),
-          ...(gitLines(cwd, ["diff", "--name-only", "main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["origin/main...HEAD"]) ?? []),
+          ...(changedPaths(cwd, ["main...HEAD"]) ?? []),
           ...prBaseDiffs(cwd),
         ]
       : []),

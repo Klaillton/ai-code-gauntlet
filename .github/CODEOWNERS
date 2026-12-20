@@ -16,6 +16,9 @@ templates/*/package-lock.json @Klaillton
 /.github/workflows/** @Klaillton
 /.github/CODEOWNERS @Klaillton
 
+# Kit docs (ADOPT, LIMITATIONS, PREMISES, ADRs, audits) — they state what the gates guarantee; a wrong claim is a policy change.
+/docs/** @Klaillton
+
 # Kit skills gate (skills:check, its lint + self-test, sync) — weakening it weakens the gauntlet.
 /packages/gauntlet-skills/*.mjs @Klaillton
 
