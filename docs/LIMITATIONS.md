@@ -38,10 +38,32 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
 
 ## Agent instructions and CI configuration
 
-4. **Agent instruction files are not protected.** `AGENTS.md`, `CLAUDE.md`, `.cursor/**` and
-   `.claude/**` can be rewritten in a PR without any grant, so an agent can change its own
-   rules. Only repo-root `.github/**` is protected. Planned: an explicit, protected list of
-   instruction files.
+4. **Agent instruction files are protected by a fixed list, nothing more.** `policy-base`
+   (same enforcer, same `policy-change-approved` grant) blocks any add, edit, delete or rename
+   (a rename is a delete plus an add) of `**/AGENTS.md`, `**/CLAUDE.md`, `**/GEMINI.md`,
+   `.github/copilot-instructions.md`, `.github/instructions/**`, `**/*.instructions.md`,
+   `.cursor/**`, `.cursorrules`, `.claude/**`, `.windsurfrules`, `.clinerules` (the file and
+   `.clinerules/**`), `.continue/**`, `.roo/**`, `.aider*` (e.g. `.aider.conf.yml`,
+   `.aiderignore`), `**/CONVENTIONS.md`, `.junie/**` and `.agent/skills/**`, at any depth and ignoring case. The kit's own and
+   the templates' `AGENTS.md` get no exception. A new symlink that points at one of those paths,
+   and a protected path that becomes a symlink (mode `100644` -> `120000` in `git diff --raw`),
+   are each a hard FAIL that no grant lifts (chains up to 8 hops, or a directory that contains
+   one). The list is code (`instruction-files.ts`) that the base-run job loads from the base
+   checkout; a PR cannot shorten it, and it has no config key. What still passes:
+   - Files that are not agent instruction files, even if a human reads them as rules:
+     `CONTRIBUTING.md` (kept off the list on purpose) and `README.md`. Tools that appear
+     later, and any other path an agent may read, stay unprotected until they are added
+     to the list. The list is closed; adding to it is a kit change.
+   - The content of a granted change. The grant proves that the owner approved the exact head,
+     not that the new rules are safe (see item 2).
+   - Aliases that need a different file system: Windows 8.3 short names, NTFS streams or a case
+     folding other than Unicode lower-casing. CI checks out on Linux. A symlink whose target is
+     outside the repo, or a dangling one that points at a path that does not exist yet, is only
+     matched by name.
+   - The local check inside `verify` runs the head's code and only reads uncommitted symlinks by
+     name; the base-run job is the authority (item 3: it only blocks when it is a required
+     status).
+   - Repos that have not synced `scripts/` or re-pinned the kit SHA keep the old enforcer.
 5. **Workflow permissions have no semantic diff.** Any `.github/**` change needs
    `policy-change-approved`, but nothing flags a permission escalation inside it (a `write`
    scope, `pull_request_target`, `persist-credentials: true`, or a deleted `permissions:` block
