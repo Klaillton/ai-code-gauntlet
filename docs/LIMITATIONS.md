@@ -7,11 +7,11 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
 
 ## Scope in numbers
 
-| What                            | npm stack (template, Todo)                                                  | Maven stack (ADD-POLY S1)               |
+| What                            | npm stack (template, Todo)                                                  | Maven stack (ADD-POLY S2)               |
 | ------------------------------- | --------------------------------------------------------------------------- | --------------------------------------- |
 | Gates in `gates[]`              | 21                                                                          | 7 L0 gates + reactor test run           |
 | Built-in steps before `gates[]` | 3 (`policy-base`, `stack`, `l0-config`)                                     | 3 (`policy-base`, `stack`, `l0-config`) |
-| Coverage floor                  | 90 lines / 90 functions / 70 branches / 90 statements, `src/domain/**` only | none (JaCoCo is S2)                     |
+| Coverage floor                  | 90 lines / 90 functions / 70 branches / 90 statements, `src/domain/**` only | JaCoCo base missed lines/branches + ≥80% diff |
 | Mutation                        | `src/domain` only, threshold 80, core operator set (not Stryker)            | none (PIT is S3)                        |
 | Contract (`openapi-diff`, D13)  | yes                                                                         | none (S4)                               |
 | Strictness                      | Todo `strict`; template `lenient` (D3 is a warning)                         | n/a                                     |
@@ -101,12 +101,18 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
     (`"AKIA" + "…"`), hex or unicode tricks, generic high-entropy strings and JWTs pass. Local
     verify does not scan git history; only the kit's own `gitleaks` CI job does.
 
-## Maven (S1 walking skeleton)
+## Maven (ADD-POLY S2)
 
-15. **Java gets L0 gates plus "tests ran", nothing about test quality.** No JaCoCo coverage, no
-    PIT mutation, no ArchUnit, no Java no-cheat (`@Disabled`, `assume*`), no `openapi-diff` and
-    no Maven D13 until S2-S4. Until then `openapi/openapi.yaml` changes are only caught as a
-    protected path, and the contract is reviewed by hand.
+15. **Java still has no PIT mutation, ArchUnit, `openapi-diff` or Maven D13 (S3–S4).** S2 adds
+    pinned JaCoCo coverage (absolute missed lines/branches vs base + ≥ 80% diff coverage), Java
+    no-cheat (`skippedTests` delta vs base, diff warnings, protected `.mvn/**` and
+    `junit-platform.properties`), and executed test count/class baselines. Until S3–S4,
+    `openapi/openapi.yaml` changes are only caught as a protected path, and the contract is
+    reviewed by hand.
+15b. **`create-ai-gauntlet adopt --stack maven` does not auto-generate
+    `.gauntlet/coverage-baseline.json` yet.** Adopting repos must commit an initial
+    `.gauntlet/coverage-baseline.json` matching their base missed counts, skipped/executed counts,
+    and test classes (missing baseline fails closed).
 16. **Any `pom.xml`, `.mvn/**` or `mvnw*` change needs `policy-change-approved` as a whole file.**
     There is no semantic pom diff yet, so a dependency bump and a plugin change look the same
     to the approver.

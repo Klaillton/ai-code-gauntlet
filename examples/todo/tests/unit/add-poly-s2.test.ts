@@ -19,7 +19,13 @@ import {
   checkTestBaseline,
   scanJavaDiffLinesForCheats,
 } from "../../scripts/maven-no-cheat.js";
-import { checkModuleTests, type ModuleTests } from "../../scripts/maven.js";
+import { runAdapter } from "../../scripts/adapter.js";
+import {
+  checkModuleTests,
+  reactorArgs,
+  testAdapter,
+  type ModuleTests,
+} from "../../scripts/maven.js";
 import { isMavenBuildPath, isProtectedPolicyPath } from "../../scripts/policy-base.js";
 
 const temps: string[] = [];
@@ -348,5 +354,39 @@ describe("ADD-POLY S2: no-cheat Java, failsafe reports, protected paths, test-cl
     expect(isMavenBuildPath("core/src/test/resources/junit-platform.properties")).toBe(true);
     expect(isProtectedPolicyPath("src/test/resources/junit-platform.properties", "")).toBe(true);
     expect(isProtectedPolicyPath(".gauntlet/coverage-baseline.json", "")).toBe(true);
+  });
+
+  it("reactorArgs forces -Dmaven.test.failure.ignore=false and testAdapter fails on XML failures/errors even with exitCode 0", async () => {
+    const args = reactorArgs("/tmp/stage", "/tmp/repo");
+    expect(args).toContain("-Dmaven.test.failure.ignore=false");
+
+    const stage = mkdtempSync(join(tmpdir(), "add-poly-s2-failignore-"));
+    temps.push(stage);
+    mkdirSync(join(stage, "target", "test-classes", "demo"), { recursive: true });
+    mkdirSync(join(stage, "target", "surefire-reports"), { recursive: true });
+    mkdirSync(join(stage, "target", "failsafe-reports"), { recursive: true });
+    writeFileSync(
+      join(stage, "target", "test-classes", "demo", "FailTest.class"),
+      Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 65, 0, 1, 0, 0x21]),
+    );
+    writeFileSync(
+      join(stage, "target", "test-classes", "demo", "ErrIT.class"),
+      Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 65, 0, 1, 0, 0x21]),
+    );
+    writeFileSync(
+      join(stage, "target", "surefire-reports", "TEST-demo.FailTest.xml"),
+      `<testsuite name="demo.FailTest" tests="1" failures="1" errors="0" skipped="0"><testcase classname="demo.FailTest" name="t1"><failure/></testcase></testsuite>`,
+    );
+    writeFileSync(
+      join(stage, "target", "failsafe-reports", "TEST-demo.ErrIT.xml"),
+      `<testsuite name="demo.ErrIT" tests="1" failures="0" errors="1" skipped="0"><testcase classname="demo.ErrIT" name="t2"><error/></testcase></testsuite>`,
+    );
+    const sink: ModuleTests[] = [];
+    const verdict = await runAdapter(
+      testAdapter(stage, [{ dir: ".", packaging: "jar", pom: "pom.xml" }], sink, { exitCode: 0 }),
+    );
+    expect(verdict.ok).toBe(false);
+    expect(verdict.metric).toBe(2);
+    expect(verdict.reasons.some((r) => /failed\/errored test\(s\)/.test(r))).toBe(true);
   });
 });
