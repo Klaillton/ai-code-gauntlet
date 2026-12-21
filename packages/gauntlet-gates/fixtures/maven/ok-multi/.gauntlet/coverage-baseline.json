@@ -1,0 +1,11 @@
+{
+  "missedLines": 0,
+  "missedBranches": 0,
+  "exclusions": [],
+  "skippedTests": 0,
+  "executedTests": 2,
+  "testClasses": [
+    "demo.AlphaTest",
+    "demo.BetaTest"
+  ]
+}

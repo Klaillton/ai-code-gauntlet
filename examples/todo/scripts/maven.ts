@@ -32,19 +32,36 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { runAdapter, type Adapter, type AdapterResult, type CapabilityVerdict } from "./adapter.js";
+import {
+  JACOCO_PREPARE_AGENT_GOAL,
+  JACOCO_REPORT_GOAL,
+  jacocoAdapter,
+  loadCoverageBaseline,
+  type JacocoCheckResult,
+} from "./maven-jacoco.js";
+import {
+  noCheatJavaAdapter,
+  testBaselineAdapter,
+  type JavaCheatWarning,
+} from "./maven-no-cheat.js";
 
 /** Lifecycle stops here: compile + resources + test-compile, never the pom's `test` phase. */
 export const MAVEN_LIFECYCLE_PHASE = "process-test-classes";
 
-/** Pinned by the runner; this coordinate (not the pom's version) produces the reports. */
+/** Pinned by the runner; these coordinates (not the pom's version) produce the reports. */
 export const SUREFIRE_GOAL = "org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test";
+export const FAILSAFE_IT_GOAL =
+  "org.apache.maven.plugins:maven-failsafe-plugin:3.5.4:integration-test";
+export const FAILSAFE_VERIFY_GOAL = "org.apache.maven.plugins:maven-failsafe-plugin:3.5.4:verify";
 
 /** Always passed; a user property cannot beat explicit pom config, so the pom guard does that. */
 const FORCED_PROPS = [
   "-DskipTests=false",
+  "-DskipITs=false",
   "-Dmaven.test.skip=false",
   "-Dmaven.test.failure.ignore=false",
   "-Dsurefire.skip=false",
+  "-Djacoco.skip=false",
 ];
 
 export type MavenModule = { dir: string; packaging: string; pom: string };
@@ -83,13 +100,21 @@ export function enumerateModules(root: string): MavenModule[] {
     }
     seen.add(abs);
     if (!existsSync(pom)) {
-      out.push({ dir: posix(dir) || ".", packaging: "missing", pom: posix(relative(root, pom)) });
+      out.push({
+        dir: posix(dir) || ".",
+        packaging: "missing",
+        pom: posix(relative(root, pom)),
+      });
       return;
     }
     const xml = stripComments(readFileSync(pom, "utf8"));
     const withoutParent = xml.replace(/<parent>[\s\S]*?<\/parent>/g, "");
     const packaging = /<packaging>([^<]*)<\/packaging>/.exec(withoutParent)?.[1]?.trim() || "jar";
-    out.push({ dir: posix(dir) || ".", packaging, pom: posix(relative(root, pom)) });
+    out.push({
+      dir: posix(dir) || ".",
+      packaging,
+      pom: posix(relative(root, pom)),
+    });
     for (const block of xml.match(/<modules>[\s\S]*?<\/modules>/g) ?? []) {
       for (const match of block.matchAll(/<module>([^<]*)<\/module>/g)) {
         visit(join(dir, (match[1] ?? "").trim()));
@@ -108,7 +133,9 @@ export function buildModules(modules: MavenModule[]): MavenModule[] {
 const SKIP_TAGS = [
   "skip",
   "skipTests",
+  "skipITs",
   "skipExec",
+  "jacoco.skip",
   "maven.test.skip",
   "maven.test.skip.exec",
   "maven.test.failure.ignore",
@@ -142,7 +169,10 @@ export function pomGuard(root: string, modules: MavenModule[]): PomFinding[] {
   for (const module of modules) {
     const file = resolve(root, module.pom);
     if (!existsSync(file)) {
-      findings.push({ pom: module.pom, message: `declared module ${module.dir} has no pom.xml` });
+      findings.push({
+        pom: module.pom,
+        message: `declared module ${module.dir} has no pom.xml`,
+      });
       continue;
     }
     const xml = stripComments(readFileSync(file, "utf8"));
@@ -267,8 +297,8 @@ export function classAccessFlags(buf: Buffer): number {
   return buf.readUInt16BE(offset);
 }
 
-/** Surefire default includes: Test*, *Test, *Tests, *TestCase; no nested ($) classes. */
-const TEST_NAME_RE = /^(?:Test\w*|\w*Test|\w*Tests|\w*TestCase)$/;
+/** Surefire + Failsafe default includes: Test*, *Test, *Tests, *TestCase, IT*, *IT, *ITCase; no nested ($) classes. */
+const TEST_NAME_RE = /^(?:Test\w*|\w*Test|\w*Tests|\w*TestCase|IT\w*|\w*IT|\w*ITCase)$/;
 
 /** Concrete test classes surefire should report, as FQCNs. */
 export function compiledTestClasses(testClassesDir: string): string[] {
@@ -320,21 +350,32 @@ export type ModuleTests = {
   problems: string[];
 };
 
-/** One module: read core-dir reports, cross-check against compiled test classes. */
+/** One module: read core-dir surefire + failsafe reports, cross-check against compiled test classes. */
 export function checkModuleTests(stage: string, module: MavenModule): ModuleTests {
   const base = resolve(stage, module.dir);
-  const reportsDir = join(base, "target", "surefire-reports");
+  const reportDirs = [
+    join(base, "target", "surefire-reports"),
+    join(base, "target", "failsafe-reports"),
+  ];
   const compiled = compiledTestClasses(join(base, "target", "test-classes"));
   const problems: string[] = [];
-  const files = existsSync(reportsDir)
-    ? readdirSync(reportsDir).filter((name) => /^TEST-.+\.xml$/.test(name))
-    : [];
-  if (files.length === 0) {
+  const reportFiles: { dir: string; file: string }[] = [];
+  for (const dir of reportDirs) {
+    if (!existsSync(dir)) {
+      continue;
+    }
+    for (const file of readdirSync(dir)) {
+      if (/^TEST-.+\.xml$/.test(file)) {
+        reportFiles.push({ dir, file });
+      }
+    }
+  }
+  if (reportFiles.length === 0) {
     problems.push(`module ${module.dir}: no surefire report (fail closed)`);
   }
   const suites: SuiteReport[] = [];
-  for (const file of files) {
-    const suite = parseSurefireXml(readFileSync(join(reportsDir, file), "utf8"));
+  for (const { dir, file } of reportFiles) {
+    const suite = parseSurefireXml(readFileSync(join(dir, file), "utf8"));
     if (!suite || [suite.tests, suite.failures, suite.errors, suite.skipped].some(Number.isNaN)) {
       problems.push(`module ${module.dir}: unreadable surefire report ${file}`);
       continue;
@@ -361,7 +402,7 @@ export function checkModuleTests(stage: string, module: MavenModule): ModuleTest
   return { module: module.dir, suites, compiled, problems };
 }
 
-/** The single reactor invocation (Gate revise #1). */
+/** The single reactor invocation (Gate revise #1 + S2 pinned JaCoCo + failsafe). */
 export function reactorArgs(stage: string, repo: string): string[] {
   return [
     "-B",
@@ -370,8 +411,12 @@ export function reactorArgs(stage: string, repo: string): string[] {
     join(stage, "pom.xml"),
     `-Dmaven.repo.local=${repo}`,
     ...FORCED_PROPS,
+    JACOCO_PREPARE_AGENT_GOAL,
     MAVEN_LIFECYCLE_PHASE,
     SUREFIRE_GOAL,
+    FAILSAFE_IT_GOAL,
+    FAILSAFE_VERIFY_GOAL,
+    JACOCO_REPORT_GOAL,
   ];
 }
 
@@ -407,7 +452,12 @@ export function compileAdapter(
         }
         total += classes.length;
       }
-      return { ran: raw.exitCode !== 127, total, metric: detail.length, detail };
+      return {
+        ran: raw.exitCode !== 127,
+        total,
+        metric: detail.length,
+        detail,
+      };
     },
     accept: (result) =>
       result.metric === 0 ? undefined : "maven:compile: module(s) without classes",
@@ -426,13 +476,16 @@ export function testAdapter(
     capability: "maven:test",
     args: [],
     cwd: stage,
-    // total: tests reported; metric: failures + errors + skipped.
+    // total: executed tests (tests - skipped); metric: failures + errors (skipped delta is enforced by maven:no-cheat-java).
     parser: (): AdapterResult => {
       const results = built.map((module) => checkModuleTests(stage, module));
       sink.push(...results);
       const suites = results.flatMap((result) => result.suites);
-      const total = suites.reduce((sum, suite) => sum + suite.tests, 0);
-      const metric = suites.reduce((sum, s) => sum + s.failures + s.errors + s.skipped, 0);
+      const total = suites.reduce(
+        (sum, suite) => sum + Math.max(0, suite.tests - suite.skipped),
+        0,
+      );
+      const metric = suites.reduce((sum, s) => sum + s.failures + s.errors, 0);
       const detail = results.flatMap((result) => result.problems);
       if (state.exitCode !== 0 && metric === 0) {
         detail.push(`maven: mvn exited ${state.exitCode} with no failing test in the reports`);
@@ -441,7 +494,7 @@ export function testAdapter(
     },
     accept: (result) => {
       if (result.metric > 0) {
-        return `maven:test: ${result.metric} failed/errored/skipped test(s) (skipped does not count as pass)`;
+        return `maven:test: ${result.metric} failed/errored test(s)`;
       }
       return result.detail.length > 0 ? "maven:test: report cross-check failed" : undefined;
     },
@@ -481,10 +534,16 @@ function moduleFreshness(
       }
     }
   }
-  for (const report of walk(join(base, "target", "surefire-reports"), (f) => f.endsWith(".xml"))) {
-    if (statSync(report).mtimeMs < startedAt) {
-      detail.push(`module ${label}: ${posix(relative(base, report))} predates this run`);
+  for (const reportDir of ["surefire-reports", "failsafe-reports"]) {
+    for (const report of walk(join(base, "target", reportDir), (f) => f.endsWith(".xml"))) {
+      if (statSync(report).mtimeMs < startedAt) {
+        detail.push(`module ${label}: ${posix(relative(base, report))} predates this run`);
+      }
     }
+  }
+  const jacocoXml = join(base, "target", "site", "jacoco", "jacoco.xml");
+  if (existsSync(jacocoXml) && statSync(jacocoXml).mtimeMs < startedAt) {
+    detail.push(`module ${label}: target/site/jacoco/jacoco.xml predates this run`);
   }
   return { total, detail };
 }
@@ -526,6 +585,8 @@ export type MavenRun = {
   pomFindings: PomFinding[];
   verdicts: CapabilityVerdict[];
   tests: ModuleTests[];
+  jacoco?: JacocoCheckResult | undefined;
+  warnings: JavaCheatWarning[];
 };
 
 /**
@@ -557,11 +618,17 @@ export async function runMavenSkeleton(
     reasons: pomFindings.map((finding) => `${finding.pom}: ${finding.message}`),
   };
   verdicts.push(guard);
+  const baselineResult = loadCoverageBaseline(root);
+  const jacocoSink: JacocoCheckResult[] = [];
+  const warnings: JavaCheatWarning[] = [];
   const state: ReactorState = { exitCode: 1 };
   for (const adapter of [
     compileAdapter(stage, modules, repo, state),
     testAdapter(stage, modules, tests, state),
     freshnessAdapter(stage, modules, startedAt),
+    jacocoAdapter(root, stage, modules, baselineResult, jacocoSink),
+    noCheatJavaAdapter(root, stage, tests, baselineResult, warnings),
+    testBaselineAdapter(stage, tests, baselineResult),
   ]) {
     log(`\n=== CAPABILITY: ${adapter.capability} ===`);
     verdicts.push(await runAdapter(adapter));
@@ -573,6 +640,8 @@ export async function runMavenSkeleton(
     pomFindings,
     verdicts,
     tests,
+    jacoco: jacocoSink[0],
+    warnings,
   };
   if (process.env.GAUNTLET_KEEP_STAGE !== "1") {
     rmSync(stage, { recursive: true, force: true });

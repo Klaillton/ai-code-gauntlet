@@ -174,7 +174,7 @@ export function resolvePolicyBase(cwd: string, env: NodeJS.ProcessEnv = process.
       };
 }
 
-function repoPrefix(cwd: string): string | undefined {
+export function repoPrefix(cwd: string): string | undefined {
   const out = git(cwd, ["rev-parse", "--show-prefix"]);
   return out === undefined ? undefined : out.trim();
 }
@@ -423,9 +423,12 @@ function isKitPolicySource(repoRel: string): boolean {
  * pom diff, any change to them needs the policy grant.
  */
 export function isMavenBuildPath(treeRel: string): boolean {
+  const name = basename(treeRel);
   return (
-    basename(treeRel) === "pom.xml" ||
+    name === "pom.xml" ||
+    name === "junit-platform.properties" ||
     treeRel.startsWith(".mvn/") ||
+    treeRel.includes("/.mvn/") ||
     treeRel === "mvnw" ||
     treeRel === "mvnw.cmd"
   );
@@ -449,7 +452,11 @@ export function isProtectedPolicyPath(repoRel: string, prefix: string): boolean 
     return false;
   }
   const treeRel = scope.length > 0 ? normalized.slice(scope.length + 1) : normalized;
-  if (treeRel.startsWith("scripts/") || isMavenBuildPath(treeRel)) {
+  if (
+    treeRel.startsWith("scripts/") ||
+    treeRel.startsWith(".gauntlet/") ||
+    isMavenBuildPath(treeRel)
+  ) {
     return true;
   }
   if (treeRel.split("/").includes("node_modules")) {
@@ -526,7 +533,11 @@ function symlinkDeps(cwd: string, headRef: string): SymlinkDeps {
       if (!match || match[4] !== path) {
         return undefined;
       }
-      return { mode: match[1] ?? "", type: match[2] ?? "", sha: match[3] ?? "" };
+      return {
+        mode: match[1] ?? "",
+        type: match[2] ?? "",
+        sha: match[3] ?? "",
+      };
     },
     readBlob: (sha) =>
       /^[0-9a-f]{40,64}$/.test(sha) ? git(cwd, ["cat-file", "blob", sha]) : undefined,

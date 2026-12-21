@@ -74,7 +74,13 @@ export function checkL0Gates(stack: Stack, gates: unknown): string[] {
  * (`isMavenBuildPath`, grant `policy-change-approved` only). They must NOT be in
  * agent.protectedGlobs, or protect-specs would also ask for `specs-approved`.
  */
-export const MAVEN_BUILD_GLOBS = ["**/pom.xml", ".mvn/**", "mvnw", "mvnw.cmd"] as const;
+export const MAVEN_BUILD_GLOBS = [
+  "**/pom.xml",
+  "**/junit-platform.properties",
+  ".mvn/**",
+  "mvnw",
+  "mvnw.cmd",
+] as const;
 
 /** Tree-relative probes for the 4 build paths (+ every real module pom). */
 function buildFileProbes(poms: readonly string[]): string[] {
@@ -87,6 +93,10 @@ function buildFileProbes(poms: readonly string[]): string[] {
       ".mvn/extensions.xml",
       ".mvn/maven.config",
       ".mvn/wrapper/maven-wrapper.properties",
+      "module/.mvn/maven.config",
+      "junit-platform.properties",
+      "src/test/resources/junit-platform.properties",
+      "module/src/test/resources/junit-platform.properties",
       "mvnw",
       "mvnw.cmd",
     ]),
@@ -166,13 +176,20 @@ export function l0Command(id: L0Gate, stack: Stack): { command: string; args: st
   const here = dirname(fileURLToPath(import.meta.url));
   const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
   const extra = id === "spec-sync" && stack !== "npm" ? ["--l0"] : [];
-  return { command: process.execPath, args: [tsxCli, join(here, `${id}.ts`), ...extra] };
+  return {
+    command: process.execPath,
+    args: [tsxCli, join(here, `${id}.ts`), ...extra],
+  };
 }
 
 export function runL0Gate(id: L0Gate, stack: Stack, cwd: string): Promise<number> {
   const { command, args } = l0Command(id, stack);
   return new Promise((resolveCode) => {
-    const child = spawn(command, args, { cwd, stdio: "inherit", env: process.env });
+    const child = spawn(command, args, {
+      cwd,
+      stdio: "inherit",
+      env: process.env,
+    });
     child.on("error", () => resolveCode(127));
     child.on("exit", (code) => resolveCode(code ?? 1));
   });

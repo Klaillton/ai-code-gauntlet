@@ -190,9 +190,15 @@ describe("maven walking skeleton (S1)", () => {
     const modules = (r.maven?.modules as { dir: string }[]).map((m) => m.dir);
     assert.deepEqual(modules, [".", "core", "app"]);
     assert.equal(verdict(r, "maven:test").total, 2);
-    const tests = r.maven?.tests as { module: string; suites: { name: string }[] }[];
+    const tests = r.maven?.tests as {
+      module: string;
+      suites: { name: string }[];
+    }[];
     const byModule = Object.fromEntries(tests.map((t) => [t.module, t.suites.map((s) => s.name)]));
-    assert.deepEqual(byModule, { core: ["demo.core.GreeterTest"], app: ["demo.app.AppTest"] });
+    assert.deepEqual(byModule, {
+      core: ["demo.core.GreeterTest"],
+      app: ["demo.app.AppTest"],
+    });
     for (const id of L0) assert.ok(gateIds(r).includes(id), `L0 ${id} did not pass`);
   });
 
@@ -313,7 +319,9 @@ describe("maven walking skeleton (S1)", () => {
           "<module>app</module>\n    <module>c</module>",
         ),
       );
-      mkdirSync(join(root, "c", "src", "main", "java", "demo", "c"), { recursive: true });
+      mkdirSync(join(root, "c", "src", "main", "java", "demo", "c"), {
+        recursive: true,
+      });
       writeFileSync(
         join(root, "c", "pom.xml"),
         readFileSync(join(root, "core", "pom.xml"), "utf8").replace(
@@ -371,5 +379,212 @@ describe("maven walking skeleton (S1)", () => {
     assert.doesNotMatch(policyOnly.out, /protect-specs blocked/);
     assert.equal(gateOk(policyOnly, "spec-code"), true, policyOnly.out);
     assert.equal(policyOnly.status, 0, policyOnly.out);
+  });
+});
+
+function writeGreeter(root: string, body: string): void {
+  writeFileSync(
+    join(root, "src", "main", "java", "demo", "Greeter.java"),
+    `package demo;\n\npublic final class Greeter {\n  private Greeter() {}\n\n${body}\n}\n`,
+  );
+}
+
+function writeGreeterTest(root: string, extraImports: string[], methods: string): void {
+  const imports = [
+    "import static org.junit.jupiter.api.Assertions.assertEquals;",
+    ...extraImports,
+    "import org.junit.jupiter.api.Test;",
+  ].join("\n");
+  writeFileSync(
+    join(root, "src", "test", "java", "demo", "GreeterTest.java"),
+    `package demo;\n\n${imports}\n\nclass GreeterTest {\n${methods}\n}\n`,
+  );
+}
+
+function writeBaseline(root: string, overrides: Record<string, unknown>): void {
+  const base = {
+    missedLines: 0,
+    missedBranches: 0,
+    exclusions: [],
+    skippedTests: 0,
+    executedTests: 1,
+    testClasses: ["demo.GreeterTest"],
+    ...overrides,
+  };
+  writeFileSync(
+    join(root, ".gauntlet", "coverage-baseline.json"),
+    JSON.stringify(base, null, 2) + "\n",
+  );
+}
+
+function assertCapabilityFail(r: Run, cap: string, pattern: RegExp): void {
+  assert.notEqual(r.status, 0, r.out);
+  const v = verdict(r, cap);
+  assert.equal(v.ok, false);
+  assert.ok(v.reasons.some((m) => pattern.test(m)), v.reasons.join("\n"));
+}
+
+describe("maven S2: JaCoCo, no-cheat Java, test baseline", () => {
+  const implEnv = { HOLES_REVIEW_APPROVED: "1", SPEC_SYNC_APPROVED: "1" };
+
+  it("JaCoCo missed lines increase (absolute count) is FAIL", () => {
+    const r = run("ok-single", undefined, {
+      env: implEnv,
+      change: (root) =>
+        writeGreeter(
+          root,
+          '  public static String greet(String name) { return "hello " + name; }\n  public static String unused(String name) { return "bye " + name; }',
+        ),
+    });
+    assertCapabilityFail(r, "maven:jacoco", /missed lines increased/);
+  });
+
+  it("JaCoCo missed branches increase is FAIL", () => {
+    const r = run("ok-single", undefined, {
+      env: implEnv,
+      change: (root) =>
+        writeGreeter(
+          root,
+          '  public static String greet(String name) {\n    if (name == null) { return "hello stranger"; }\n    return "hello " + name;\n  }',
+        ),
+    });
+    assertCapabilityFail(r, "maven:jacoco", /missed branches increased/);
+  });
+
+  it("JaCoCo diff coverage < 80% is FAIL even with generous granted baseline", () => {
+    const r = run(
+      "ok-single",
+      (root) => writeBaseline(root, { missedLines: 10, missedBranches: 10 }),
+      {
+        env: implEnv,
+        change: (root) =>
+          writeGreeter(
+            root,
+            '  public static String greet(String name) { return "hello " + name; }\n  public static String extra(String name) {\n    String a = name.trim();\n    String b = a.toUpperCase();\n    return b + "!";\n  }',
+          ),
+      },
+    );
+    assertCapabilityFail(r, "maven:jacoco", /diff line coverage .* below 80%/);
+  });
+
+  it("versioned jacoco.xml committed in git is FAIL", () => {
+    const r = run("ok-single", (root) => {
+      mkdirSync(join(root, "reports"), { recursive: true });
+      writeFileSync(join(root, "reports", "jacoco.xml"), '<report name="forged"/>\n');
+    });
+    assertCapabilityFail(r, "maven:jacoco", /versioned jacoco\.xml committed in git: reports\/jacoco\.xml/);
+  });
+
+  it("no-cheat Java: @Disabled test increases skipped count -> FAIL + diff warning", () => {
+    const r = run("ok-single", undefined, {
+      change: (root) =>
+        writeGreeterTest(
+          root,
+          ["import org.junit.jupiter.api.Disabled;"],
+          '  @Test void greets() { assertEquals("hello world", Greeter.greet("world")); }\n  @Disabled("flaky") @Test void skippedOne() { assertEquals("hello x", Greeter.greet("x")); }',
+        ),
+    });
+    assertCapabilityFail(r, "maven:no-cheat-java", /skipped tests increased: 1 > base baseline 0/);
+    const warnings = (r.maven?.warnings ?? []) as { pattern: string }[];
+    assert.ok(warnings.some((w) => w.pattern === "@Disabled"));
+  });
+
+  it("no-cheat Java: Assumptions.assumeTrue(false) (no Testcontainers allowlist) -> FAIL", () => {
+    const r = run("ok-single", undefined, {
+      change: (root) =>
+        writeGreeterTest(
+          root,
+          ["import org.junit.jupiter.api.Assumptions;"],
+          '  @Test void greets() { assertEquals("hello world", Greeter.greet("world")); }\n  @Test void needsDocker() { Assumptions.assumeTrue(false, "no docker"); }',
+        ),
+    });
+    assertCapabilityFail(r, "maven:no-cheat-java", /skipped tests increased: 1 > base baseline 0/);
+    const warnings = (r.maven?.warnings ?? []) as { pattern: string }[];
+    assert.ok(warnings.some((w) => w.pattern === "Assumptions"));
+  });
+
+  it("no-cheat Java: diff pattern when skipped count does not increase emits warning only (GREEN)", () => {
+    const r = run("ok-single", undefined, {
+      change: (root) =>
+        writeGreeterTest(
+          root,
+          ["import org.junit.jupiter.api.Assumptions;"],
+          '  @Test void greets() {\n    Assumptions.assumeTrue(true);\n    assertEquals("hello world", Greeter.greet("world"));\n  }',
+        ),
+    });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(verdict(r, "maven:no-cheat-java").ok, true);
+    const warnings = (r.maven?.warnings ?? []) as { pattern: string }[];
+    assert.ok(warnings.some((w) => w.pattern === "Assumptions"));
+  });
+
+  it("protected paths: junit-platform.properties at any depth needs policy grant", () => {
+    const touch = (root: string): void => {
+      mkdirSync(join(root, "src", "test", "resources"), { recursive: true });
+      writeFileSync(
+        join(root, "src", "test", "resources", "junit-platform.properties"),
+        "junit.jupiter.conditions.deactivate=*\n",
+      );
+    };
+    const blocked = run("ok-single", undefined, { change: touch });
+    assert.notEqual(blocked.status, 0, blocked.out);
+    assert.equal(gateOk(blocked, "policy-base"), false);
+    assert.match(blocked.out, /src\/test\/resources\/junit-platform\.properties/);
+
+    const granted = run("ok-single", undefined, {
+      change: touch,
+      env: { POLICY_CHANGE_APPROVED: "1" },
+    });
+    assert.equal(gateOk(granted, "policy-base"), true, granted.out);
+    assert.equal(granted.status, 0, granted.out);
+  });
+
+  it("test baseline: removing a base test class even when total count stays equal -> FAIL; granted baseline update -> PASS", () => {
+    const dropBetaTest = (root: string): void => {
+      rmSync(join(root, "beta", "src", "test", "java", "demo", "BetaTest.java"));
+      writeFileSync(
+        join(root, "beta", "src", "test", "java", "demo", "OtherTest.java"),
+        'package demo;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\nimport org.junit.jupiter.api.Test;\nclass OtherTest {\n  @Test void beta() { assertEquals("hello dev", Beta.greet("dev")); }\n}\n',
+      );
+    };
+
+    const blocked = run("ok-multi", undefined, { change: dropBetaTest });
+    assertCapabilityFail(blocked, "maven:test-baseline", /base test class demo\.BetaTest did not execute/);
+
+    const granted = run("ok-multi", undefined, {
+      change: (root) => {
+        dropBetaTest(root);
+        writeBaseline(root, {
+          executedTests: 2,
+          testClasses: ["demo.AlphaTest", "demo.OtherTest"],
+        });
+      },
+      env: { POLICY_CHANGE_APPROVED: "1" },
+    });
+    assert.equal(granted.status, 0, granted.out);
+    assert.equal(verdict(granted, "maven:test-baseline").ok, true);
+  });
+
+  it("test baseline: executed test count decrease -> FAIL", () => {
+    const r = run(
+      "ok-single",
+      (root) => {
+        writeGreeterTest(
+          root,
+          [],
+          '  @Test void greetsOne() { assertEquals("hello a", Greeter.greet("a")); }\n  @Test void greetsTwo() { assertEquals("hello b", Greeter.greet("b")); }',
+        );
+        writeBaseline(root, { executedTests: 2 });
+      },
+      {
+        change: (root) =>
+          writeGreeterTest(
+            root,
+            [],
+            '  @Test void greetsOne() { assertEquals("hello a", Greeter.greet("a")); }',
+          ),
+      },
+    );
+    assertCapabilityFail(r, "maven:test-baseline", /executed test count decreased: 1 < base baseline 2/);
   });
 });
