@@ -1,0 +1,11 @@
+{
+  "missedLines": 2,
+  "missedBranches": 2,
+  "exclusions": [],
+  "skippedTests": 0,
+  "executedTests": 2,
+  "testClasses": [
+    "demo.core.GreeterTest",
+    "demo.app.AppTest"
+  ]
+}

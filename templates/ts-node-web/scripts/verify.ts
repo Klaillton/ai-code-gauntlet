@@ -101,7 +101,12 @@ async function main(): Promise<void> {
   // ADD-POLY: built-in, fail-closed; `stack` is read from the base config like every policy key.
   console.info("\n=== GATE: stack (built-in) ===");
   const stackCheck = checkStack(config.stack, process.cwd());
-  results.push({ id: "stack", ok: stackCheck.ok, exitCode: stackCheck.ok ? 0 : 1, durationMs: 0 });
+  results.push({
+    id: "stack",
+    ok: stackCheck.ok,
+    exitCode: stackCheck.ok ? 0 : 1,
+    durationMs: 0,
+  });
   if (!stackCheck.ok) {
     writeReport(config, results, false);
     console.error(`\nGate failed: stack — ${stackCheck.reason}`);
@@ -140,7 +145,13 @@ async function main(): Promise<void> {
   for (const gate of config.gates) {
     if (gate.enabled === false) {
       console.error(`\nGate ${gate.id} has enabled:false — mainline verify is fail-closed.`);
-      results.push({ id: gate.id, ok: false, exitCode: 1, durationMs: 0, skipped: true });
+      results.push({
+        id: gate.id,
+        ok: false,
+        exitCode: 1,
+        durationMs: 0,
+        skipped: true,
+      });
       writeReport(config, results, false);
       process.exitCode = 1;
       return;
@@ -171,7 +182,12 @@ async function runCoreStack(stack: Stack, config: GauntletConfig, results: GateR
     console.info(`\n=== GATE: ${id} (L0, runner-owned) ===`);
     const started = Date.now();
     const code = await runL0Gate(id, stack, process.cwd());
-    results.push({ id, ok: code === 0, exitCode: code, durationMs: Date.now() - started });
+    results.push({
+      id,
+      ok: code === 0,
+      exitCode: code,
+      durationMs: Date.now() - started,
+    });
     if (code !== 0) {
       writeReport(config, results, false);
       console.error(`\nGate failed: ${id} (exit ${code})`);
@@ -199,12 +215,19 @@ async function runCoreStack(stack: Stack, config: GauntletConfig, results: GateR
       console.error(`  x ${reason}`);
     }
   }
+  for (const warning of run.warnings) {
+    console.warn(
+      `  ! [warn] java diff pattern (${warning.pattern}) in ${warning.file}:${warning.line}: ${warning.snippet}`,
+    );
+  }
   writeReport(config, results, run.ok);
   if (!run.ok) {
     process.exitCode = 1;
     return;
   }
-  console.info("\nAll gates passed (L0 + maven S1 skeleton: compile, test, freshness).");
+  console.info(
+    "\nAll gates passed (L0 + maven: compile, test, freshness, jacoco, no-cheat-java, test-baseline).",
+  );
 }
 
 main().catch((error) => {
