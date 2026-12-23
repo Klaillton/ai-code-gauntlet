@@ -637,10 +637,13 @@ export type PolicyRunOptions = {
 
 type PomBlob = { status: "absent" } | { status: "error" } | { status: "text"; text: string };
 
-function repoPathOf(prefix: string, treeRel: string): string {
+function treeRelOf(prefix: string, repoPath: string): string {
+  const normalized = repoPath.replaceAll("\\", "/");
   const scope = prefix.replace(/\/$/, "");
-  const rel = treeRel.replaceAll("\\", "/");
-  return scope.length === 0 ? rel : `${scope}/${rel}`;
+  if (scope.length > 0 && normalized.startsWith(`${scope}/`)) {
+    return normalized.slice(scope.length + 1);
+  }
+  return normalized;
 }
 
 function blobFromGit(cwd: string, rev: string, repoPath: string): PomBlob {
@@ -675,11 +678,12 @@ function xmlOf(blob: PomBlob): string | null | undefined {
 function classifyPomPath(
   cwd: string,
   prefix: string,
-  treeRel: string,
+  repoRel: string,
   baseRef: string,
   headRef: string | undefined,
 ): PomClass {
-  const repoPath = repoPathOf(prefix, treeRel);
+  const repoPath = repoRel.replaceAll("\\", "/");
+  const treeRel = treeRelOf(prefix, repoPath);
   const baseBlob = blobFromGit(cwd, baseRef, repoPath);
   const headBlob =
     headRef === undefined ? blobFromDisk(cwd, treeRel) : blobFromGit(cwd, headRef, repoPath);

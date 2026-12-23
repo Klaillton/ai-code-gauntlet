@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import type { Adapter, AdapterResult } from "./adapter.js";
-import { changedMainFiles, classNameOf } from "./maven-crap.js";
+import { changedMainFiles, classNameOf, maskJava } from "./maven-crap.js";
 import { buildModules, type MavenModule } from "./maven.js";
 
 export const PIT_MAVEN_VERSION = "1.19.4";
@@ -21,11 +21,18 @@ export const PIT_MIN_PERCENT = 80;
 const HARD_FAIL = new Set(["TIMED_OUT", "MEMORY_ERROR", "RUN_ERROR", "NOT_STARTED", "STARTED"]);
 const IGNORED = new Set(["NON_VIABLE"]);
 
+export type PitClassScore = {
+  total: number;
+  killed: number;
+  hardFail: number;
+};
+
 export type PitScore = {
   total: number;
   killed: number;
   hardFail: number;
   score: number;
+  byClass: ReadonlyMap<string, PitClassScore>;
 };
 
 const PLUGIN_XML = `
@@ -60,16 +67,30 @@ export function scoreMutations(xml: string): PitScore | undefined {
   let total = 0;
   let killed = 0;
   let hardFail = 0;
-  for (const match of xml.matchAll(/<mutation\b([^>]*)>/g)) {
+  const byClass = new Map<string, PitClassScore>();
+  for (const match of xml.matchAll(/<mutation\b([^>]*)(?:\/>|>([\s\S]*?)<\/mutation>)/g)) {
     const status = attr(match[1] ?? "", "status").toUpperCase();
     if (status.length === 0 || IGNORED.has(status)) {
       continue;
     }
+    const isKilled = status === "KILLED";
+    const isHardFail = HARD_FAIL.has(status);
     total += 1;
-    if (status === "KILLED") {
+    if (isKilled) {
       killed += 1;
-    } else if (HARD_FAIL.has(status)) {
+    } else if (isHardFail) {
       hardFail += 1;
+    }
+    const body = match[2] ?? "";
+    const clsMatch = /<mutatedClass>([^<]+)<\/mutatedClass>/.exec(body);
+    if (clsMatch) {
+      const owner = clsMatch[1]!.trim().split("$", 1)[0]!;
+      const prev = byClass.get(owner) ?? { total: 0, killed: 0, hardFail: 0 };
+      byClass.set(owner, {
+        total: prev.total + 1,
+        killed: prev.killed + (isKilled ? 1 : 0),
+        hardFail: prev.hardFail + (isHardFail ? 1 : 0),
+      });
     }
   }
   return {
@@ -77,7 +98,105 @@ export function scoreMutations(xml: string): PitScore | undefined {
     killed,
     hardFail,
     score: total === 0 ? 0 : (killed / total) * 100,
+    byClass,
   };
+}
+
+/** Returns expected changed classes that generated 0 mutants in PIT's report. */
+export function zeroMutantClasses(score: PitScore, expectedClasses: readonly string[]): string[] {
+  return expectedClasses.filter((cls) => (score.byClass.get(cls)?.total ?? 0) === 0);
+}
+
+const TOP_LEVEL_MUTABLE_RE = /(?:^|[^\w$.@])(?:class|record|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/;
+
+function lineNumberAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index && i < text.length; i += 1) {
+    if (text[i] === "\n") {
+      line += 1;
+    }
+  }
+  return line;
+}
+
+/**
+ * Extracts all top-level mutable target classes (class, record, enum — including
+ * package-private classes in the same .java file). When `changedLines` is given,
+ * returns declarations overlapping the diff (or all top-level declarations if only
+ * imports/package changed). Unreadable source or unbalanced braces returns undefined.
+ */
+export function targetClassesForSource(
+  sourceRel: string,
+  source: string,
+  changedLines?: ReadonlySet<number>,
+): string[] | undefined {
+  if (!classNameOf(sourceRel)) {
+    return [];
+  }
+  const masked = maskJava(source);
+  if (masked === undefined) {
+    return undefined;
+  }
+  const parts = sourceRel.replaceAll("\\", "/").split("/");
+  const pkgPrefix = parts.length > 1 ? `${parts.slice(0, -1).join(".")}.` : "";
+
+  const decls: { fqcn: string; startLine: number; endLine: number }[] = [];
+  let depth = 0;
+  let stmtStart = 0;
+  let active: { fqcn: string; startLine: number } | undefined;
+
+  for (let i = 0; i < masked.length; i += 1) {
+    const ch = masked[i]!;
+    if (ch === ";" && depth === 0) {
+      stmtStart = i + 1;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) {
+        const header = masked.slice(stmtStart, i);
+        const match = TOP_LEVEL_MUTABLE_RE.exec(header);
+        if (match) {
+          active = {
+            fqcn: `${pkgPrefix}${match[1]!}`,
+            startLine: lineNumberAt(masked, stmtStart + match.index),
+          };
+        }
+      }
+      depth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth -= 1;
+      if (depth < 0) {
+        return undefined;
+      }
+      if (depth === 0) {
+        if (active) {
+          decls.push({ ...active, endLine: lineNumberAt(masked, i) });
+          active = undefined;
+        }
+        stmtStart = i + 1;
+      }
+    }
+  }
+  if (depth !== 0) {
+    return undefined;
+  }
+  const all = [...new Set(decls.map((decl) => decl.fqcn))];
+  if (!changedLines || changedLines.size === 0 || decls.length <= 1) {
+    return all;
+  }
+  const touched = decls
+    .filter((decl) => {
+      for (const nr of changedLines) {
+        if (nr >= decl.startLine && nr <= decl.endLine) {
+          return true;
+        }
+      }
+      return false;
+    })
+    .map((decl) => decl.fqcn);
+  return touched.length > 0 ? [...new Set(touched)] : all;
 }
 
 type BuildSite = { buildOpenEnd: number; pluginsOpenEnd?: number };
@@ -233,19 +352,52 @@ export function pitAdapter(
       if (changed.error) {
         return { ran: true, total: 1, metric: 1, detail: [changed.error] };
       }
-      const byModule = new Map<string, string[]>();
+      const expectedByModule = new Map<string, string[]>();
+      const prepDetail: string[] = [];
       for (const file of changed.files) {
-        const className = classNameOf(file.sourceRel);
-        if (!className) {
+        if (!classNameOf(file.sourceRel)) {
           continue;
         }
-        const list = byModule.get(file.moduleDir) ?? [];
-        if (!list.includes(className)) {
-          list.push(className, `${className}$*`);
+        const sourcePath = join(
+          stage,
+          file.moduleDir === "." ? "" : file.moduleDir,
+          "src",
+          "main",
+          "java",
+          file.sourceRel,
+        );
+        let source: string;
+        try {
+          source = readFileSync(sourcePath, "utf8");
+        } catch {
+          prepDetail.push(
+            `maven:pit: ${file.sourceRel}: changed main source missing from the stage (fail closed)`,
+          );
+          continue;
         }
-        byModule.set(file.moduleDir, list);
+        const targets = targetClassesForSource(file.sourceRel, source, file.lines);
+        if (!targets) {
+          prepDetail.push(`maven:pit: ${file.sourceRel}: unreadable Java (fail closed)`);
+          continue;
+        }
+        if (targets.length === 0) {
+          prepDetail.push(
+            `maven:pit: ${file.sourceRel}: no mutable top-level class found (fail closed)`,
+          );
+          continue;
+        }
+        const list = expectedByModule.get(file.moduleDir) ?? [];
+        for (const cls of targets) {
+          if (!list.includes(cls)) {
+            list.push(cls);
+          }
+        }
+        expectedByModule.set(file.moduleDir, list);
       }
-      if (byModule.size === 0) {
+      if (expectedByModule.size === 0) {
+        if (prepDetail.length > 0) {
+          return { ran: true, total: 1, metric: prepDetail.length, detail: prepDetail };
+        }
         console.info("maven:pit: no changed main classes; differential skip");
         return { ran: true, total: 1, metric: 0, detail: [] };
       }
@@ -274,13 +426,12 @@ export function pitAdapter(
         }
         writeFileSync(pomPath, next);
       }
-      const classes = [...byModule.values()].flat();
-      const moduleDirs = [...byModule.keys()];
-      console.info(
-        `maven:pit: mutating ${classes.filter((name) => !name.endsWith("$*")).join(", ")}`,
-      );
+      const expectedAll = [...expectedByModule.values()].flat();
+      const classes = expectedAll.flatMap((name) => [name, `${name}$*`]);
+      const moduleDirs = [...expectedByModule.keys()];
+      console.info(`maven:pit: mutating ${expectedAll.join(", ")}`);
       const run = runMvn(pitArgs(stage, repo, moduleDirs, classes), stage);
-      const detail: string[] = [];
+      const detail: string[] = [...prepDetail];
       let total = 0;
       let killed = 0;
       let hardFail = 0;
@@ -309,6 +460,9 @@ export function pitAdapter(
         if (score.total === 0) {
           detail.push(`maven:pit: ${dir} generated 0 mutants for changed classes (fail closed)`);
           continue;
+        }
+        for (const cls of zeroMutantClasses(score, expectedByModule.get(dir) ?? [])) {
+          detail.push(`maven:pit: ${dir} class ${cls} generated 0 mutants (fail closed)`);
         }
         total += score.total;
         killed += score.killed;
