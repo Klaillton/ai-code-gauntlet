@@ -1,11 +1,14 @@
 /**
- * ADD-POLY S1 — maven L2 adapters (walking skeleton): compile, test (surefire), freshness.
+ * ADD-POLY S3 — maven L2 adapters: compile, pinned surefire, JaCoCo, freshness,
+ * no-cheat, CRAP, ArchUnit, PIT.
  *
  * Anti-false-green rules this file owns:
  * - ONE reactor invocation: `process-test-classes <pinned surefire>:test` (Gate revise #1), so
  *   resources reach target/classes and sibling modules resolve through the reactor. The
  *   lifecycle stops before `test`, so the pom's own surefire execution does not run; the
  *   pinned surefire coordinate is the one that produces the reports.
+ * - PIT is a second core-owned invocation on that same stage, and only when main classes
+ *   changed against the base. ArchUnit is a core Java process, not a pom plugin.
  * - The build runs in a core-chosen tmp copy OUTSIDE the workspace; `target/`, `.mvn/`, `.git`
  *   are not copied, so committed/stale reports and maven.config/extensions cannot leak in.
  *   `-Dmaven.repo.local` is a core-chosen dir outside the workspace (never ~/.m2).
@@ -15,7 +18,8 @@
  * - Reactor modules are enumerated by the core from the poms; a jar module with no surefire
  *   report is FAIL; total == 0 tests is FAIL (adapter.ts).
  * - Thresholds and skips never come from the pom: the pom guard FAILs any attempt.
- * Not yet (S2+): JaCoCo, no-cheat Java, protected pom paths, pom semantic diff.
+ *   Resource `<directory>` / `<includes>` / `<excludes>` are allowed. The same tags under a
+ *   plugin, and any output/report redirect, still fail. Semantic pom grants live in policy-base.
  */
 import {
   cpSync,
@@ -44,6 +48,10 @@ import {
   testBaselineAdapter,
   type JavaCheatWarning,
 } from "./maven-no-cheat.js";
+import { archAdapter } from "./maven-arch.js";
+import { crapAdapter } from "./maven-crap.js";
+import { pitAdapter } from "./maven-pit.js";
+import { parsePom, type PomNode } from "./pom-semantic.js";
 
 /** Lifecycle stops here: compile + resources + test-compile, never the pom's `test` phase. */
 export const MAVEN_LIFECYCLE_PHASE = "process-test-classes";
@@ -130,7 +138,7 @@ export function buildModules(modules: MavenModule[]): MavenModule[] {
   return modules.filter((module) => module.packaging !== "pom");
 }
 
-const SKIP_TAGS = [
+const ALWAYS_CHEAT = new Set([
   "skip",
   "skipTests",
   "skipITs",
@@ -141,28 +149,79 @@ const SKIP_TAGS = [
   "maven.test.failure.ignore",
   "testFailureIgnore",
   "failIfNoTests",
+  "excludedGroups",
+  "reportsDirectory",
+  "targetClasses",
+  "targetTests",
+  "excludedClasses",
+  "excludedMethods",
+  "excludedTestClasses",
+  "avoidCallsTo",
+  "mutators",
+  "timeoutFactor",
+  "timeoutConstant",
+  "failWhenNoMutations",
+  "skipPitest",
+  "maxMutationsPerClass",
+  "mutationEngine",
+  "withHistory",
+]);
+
+/** These filter or redirect sources. Inside `<resources>` / `<testResources>` they are innocent. */
+const RESOURCE_OK = new Set([
   "excludes",
   "includes",
   "excludesFile",
   "includesFile",
   "test",
   "groups",
-  "excludedGroups",
-  "reportsDirectory",
   "directory",
   "outputDirectory",
   "testOutputDirectory",
   "testSourceDirectory",
-];
+]);
 
-/** Anything that looks like the pom choosing its own pass bar. */
-const THRESHOLD_TAG_RE = /<([\w.-]*(?:threshold|minimum|coverage|minTests)[\w.-]*)>/gi;
+const THRESHOLD_NAME = /(?:threshold|minimum|coverage|minTests)/i;
 
 export type PomFinding = { pom: string; message: string };
 
+function cheatMessage(name: string, threshold: boolean): string {
+  if (threshold) {
+    return `<${name}> in pom: thresholds come from the base gauntlet.config.json, never the pom`;
+  }
+  return `<${name}> in pom: skips/filters/redirects are core-owned (fail closed)`;
+}
+
+function walkCheats(node: PomNode, ancestors: readonly string[], out: string[]): void {
+  const path = [...ancestors, node.name];
+  const inResources = path.includes("resources") || path.includes("testResources");
+  const threshold = THRESHOLD_NAME.test(node.name);
+  if (threshold || ALWAYS_CHEAT.has(node.name) || (RESOURCE_OK.has(node.name) && !inResources)) {
+    out.push(cheatMessage(node.name, threshold));
+  }
+  if (node.name === "groupId" && node.text.trim() === "org.pitest") {
+    out.push("<groupId>org.pitest</groupId> in pom: PIT is core-owned (fail closed)");
+  }
+  for (const child of node.children) {
+    walkCheats(child, path, out);
+  }
+}
+
+/** Static cheat scan of one pom. Unreadable XML fails closed. Resource filters are allowed. */
+export function pomCheatFindings(xml: string): string[] {
+  const tree = parsePom(xml);
+  if (!tree) {
+    return ["unreadable pom (fail closed)"];
+  }
+  const findings: string[] = [];
+  walkCheats(tree, [], findings);
+  return findings;
+}
+
 /**
- * Pom guard (S1, static): thresholds and skips belong to the base config, never the pom.
- * Scans every module pom for skip/redirect tags and threshold-like elements.
+ * Pom guard: thresholds and skips belong to the core, never the pom.
+ * `<directory>` / `<includes>` / `<excludes>` under resources are allowed; the same tags
+ * on a plugin, and any report/output redirect outside resources, still fail.
  */
 export function pomGuard(root: string, modules: MavenModule[]): PomFinding[] {
   const findings: PomFinding[] = [];
@@ -175,22 +234,8 @@ export function pomGuard(root: string, modules: MavenModule[]): PomFinding[] {
       });
       continue;
     }
-    const xml = stripComments(readFileSync(file, "utf8"));
-    for (const tag of SKIP_TAGS) {
-      const escaped = tag.replaceAll(".", String.raw`\.`);
-      const re = new RegExp(String.raw`<${escaped}(?:\s[^>]*)?>`, "g");
-      if (re.test(xml)) {
-        findings.push({
-          pom: module.pom,
-          message: `<${tag}> in pom: skips/filters/redirects are core-owned (fail closed)`,
-        });
-      }
-    }
-    for (const match of xml.matchAll(THRESHOLD_TAG_RE)) {
-      findings.push({
-        pom: module.pom,
-        message: `<${match[1]}> in pom: thresholds come from the base gauntlet.config.json, never the pom`,
-      });
+    for (const message of pomCheatFindings(readFileSync(file, "utf8"))) {
+      findings.push({ pom: module.pom, message });
     }
   }
   return findings;
@@ -629,6 +674,9 @@ export async function runMavenSkeleton(
     jacocoAdapter(root, stage, modules, baselineResult, jacocoSink),
     noCheatJavaAdapter(root, stage, tests, baselineResult, warnings),
     testBaselineAdapter(stage, tests, baselineResult),
+    crapAdapter(root, stage, modules),
+    archAdapter(root, stage, modules, repo),
+    pitAdapter(root, stage, modules, repo),
   ]) {
     log(`\n=== CAPABILITY: ${adapter.capability} ===`);
     verdicts.push(await runAdapter(adapter));

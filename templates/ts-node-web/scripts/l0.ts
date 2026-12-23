@@ -70,13 +70,16 @@ export function checkL0Gates(stack: Stack, gates: unknown): string[] {
 }
 
 /**
- * Maven build files: policy-base protects them as whole files until S2's semantic pom diff
- * (`isMavenBuildPath`, grant `policy-change-approved` only). They must NOT be in
- * agent.protectedGlobs, or protect-specs would also ask for `specs-approved`.
+ * Maven build files protected by policy-base (`isMavenBuildPath`). A pom diff is classified
+ * (dependency coordinates → `deps-approved`; anything else → `policy-change-approved`).
+ * `.mvn/**`, `mvnw*`, `junit-platform.properties` and `lombok.config` are policy as a whole
+ * file. They must NOT be in agent.protectedGlobs, or protect-specs would also ask for
+ * `specs-approved`.
  */
 export const MAVEN_BUILD_GLOBS = [
   "**/pom.xml",
   "**/junit-platform.properties",
+  "**/lombok.config",
   ".mvn/**",
   "mvnw",
   "mvnw.cmd",
@@ -97,6 +100,8 @@ function buildFileProbes(poms: readonly string[]): string[] {
       "junit-platform.properties",
       "src/test/resources/junit-platform.properties",
       "module/src/test/resources/junit-platform.properties",
+      "lombok.config",
+      "module/lombok.config",
       "mvnw",
       "mvnw.cmd",
     ]),
@@ -115,7 +120,7 @@ export function checkBuildFilesProtected(
     .filter((path) => !isProtected(path, ""))
     .map(
       (path) =>
-        `policy-base does not protect ${path}: maven build files need policy-change-approved (until S2)`,
+        `policy-base does not protect ${path}: maven build files are classified by policy-base`,
     );
 }
 
@@ -141,7 +146,7 @@ function moduleProbes(dir: string): string[] {
  * Maven-only L0 config checks (FAIL reasons; empty = ok): every build module (enumerated
  * recursively, like the core) must have its src/main covered by holesReview and specCode
  * implementationGlobs; policy-base must protect the build files, and agent.protectedGlobs must
- * not list them (a pom change needs policy-change-approved only, never specs-approved).
+ * not list them (never specs-approved; a dependency-only pom diff uses deps-approved).
  */
 export function checkMavenL0Coverage(root: string, config: unknown): string[] {
   const cfg = (typeof config === "object" && config !== null ? config : {}) as L0Config;
@@ -151,7 +156,7 @@ export function checkMavenL0Coverage(root: string, config: unknown): string[] {
   const protectedGlobs = stringList(cfg.agent?.protectedGlobs, []);
   for (const glob of MAVEN_BUILD_GLOBS.filter((g) => protectedGlobs.includes(g))) {
     problems.push(
-      `agent.protectedGlobs must not list "${glob}": policy-base owns maven build files (policy-change-approved only, never specs-approved)`,
+      `agent.protectedGlobs must not list "${glob}": policy-base owns maven build files (never specs-approved)`,
     );
   }
   const scopes: [string, string[]][] = [
