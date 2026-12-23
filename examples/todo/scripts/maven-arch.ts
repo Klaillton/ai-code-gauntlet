@@ -83,7 +83,7 @@ public final class ArchitectureRules {
 
 /** Merges kit defaults with extra ArchUnit package patterns. Invalid patterns fail closed. */
 export function forbiddenPackages(extra: readonly string[]): string[] | { error: string } {
-  const out = [...DEFAULT_FORBIDDEN_PACKAGES];
+  const out: string[] = [...DEFAULT_FORBIDDEN_PACKAGES];
   for (const pattern of extra) {
     if (!PACKAGE_RE.test(pattern) || pattern.includes("...")) {
       return {
