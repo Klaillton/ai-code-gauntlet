@@ -89,7 +89,7 @@ node packages/gauntlet-gates/run.mjs --root /path/to/maven-app # JDK 21 + mvn on
 
 S2 runs policy-base, `stack`, `l0-config`, the L0 gates (protect-specs, holes-review, spec-code,
 adr-lint, sdd-presence, secrets-scan, spec-sync D11/D13), module coverage of the
-holes-review/spec-code globs, whole-file protection of `pom.xml`/`.mvn/**`/`mvnw*` by
+holes-review/spec-code globs, whole-file protection of `pom.xml`/`.mvn/**`/`mvnw*`/`junit-platform.properties`/`.gauntlet/**` by
 policy-base (only `policy-change-approved` needed; there is still no semantic pom diff), a pom
 guard, and one reactor run (`process-test-classes` + pinned surefire + pinned JaCoCo) with
 per-module report checks and freshness. S2 also checks pinned JaCoCo coverage (missed

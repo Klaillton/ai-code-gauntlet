@@ -755,7 +755,7 @@ Needs JDK 21, Maven (\`mvn\` on PATH) and git with \`origin/main\` fetched.
   contract.cases; both skip when features/ or openapi/ are absent).
 - pom guard: skips, filters, report/output redirects and pom-owned thresholds are FAIL.
 - Build files are protected as whole files by policy-base (\`**/pom.xml\`, \`.mvn/**\`,
-  \`mvnw\`, \`mvnw.cmd\`): any change needs \`policy-change-approved\` only. There is still no
+  \`mvnw\`, \`mvnw.cmd\`, \`**/junit-platform.properties\`) and \`.gauntlet/**\`: any change needs \`policy-change-approved\` only. There is still no
   semantic pom diff that splits dependency changes (\`deps-approved\`) from policy changes.
 - l0-config also FAILs when a reactor module's \`src/main/**\` is not covered by
   \`holesReview\`/\`specCode\` implementationGlobs: adding a module means adding its glob
