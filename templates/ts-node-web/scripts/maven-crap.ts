@@ -28,8 +28,7 @@ export type JavaMethod = {
   complexity: number;
 };
 
-const DECISION =
-  /\b(if|for|while|catch|case)\b|&&|\|\||\?(?!\s*(?:extends|super|>))/g;
+const DECISION = /\b(if|for|while|catch|case)\b|&&|\|\||\?(?!\s*(?:extends|super|>))/g;
 
 /** A `{` after one of these is a statement, not a method. */
 const NOT_METHOD = new Set(["if", "for", "while", "catch", "switch", "synchronized", "try"]);
@@ -40,8 +39,8 @@ export function maskJava(source: string): string | undefined {
   let i = 0;
   while (i < source.length) {
     const rest = source.slice(i);
-    if (rest.startsWith("\"\"\"")) {
-      const end = source.indexOf("\"\"\"", i + 3);
+    if (rest.startsWith('"""')) {
+      const end = source.indexOf('"""', i + 3);
       if (end === -1) {
         return undefined;
       }
@@ -66,7 +65,7 @@ export function maskJava(source: string): string | undefined {
       i = end + 2;
       continue;
     }
-    if (ch === "\"" || ch === "'") {
+    if (ch === '"' || ch === "'") {
       let j = i + 1;
       while (j < source.length) {
         if (source[j] === "\\") {
@@ -369,7 +368,9 @@ export function crapAdapter(
         try {
           source = readFileSync(sourcePath, "utf8");
         } catch {
-          detail.push(`${file.sourceRel}: changed main source missing from the stage (fail closed)`);
+          detail.push(
+            `${file.sourceRel}: changed main source missing from the stage (fail closed)`,
+          );
           continue;
         }
         const xmlPath = join(

@@ -86,7 +86,9 @@ export function forbiddenPackages(extra: readonly string[]): string[] | { error:
   const out = [...DEFAULT_FORBIDDEN_PACKAGES];
   for (const pattern of extra) {
     if (!PACKAGE_RE.test(pattern) || pattern.includes("...")) {
-      return { error: `javaArch.forbiddenPackages has invalid ArchUnit pattern ${JSON.stringify(pattern)}` };
+      return {
+        error: `javaArch.forbiddenPackages has invalid ArchUnit pattern ${JSON.stringify(pattern)}`,
+      };
     }
     if (!out.includes(pattern)) {
       out.push(pattern);
@@ -135,7 +137,11 @@ function cacheDir(): string {
   return join(tmpdir(), "gauntlet-s3", `archunit-${ARCHUNIT_VERSION}`);
 }
 
-function run(command: string, args: string[], cwd: string): { status: number; stdout: string; stderr: string } {
+function run(
+  command: string,
+  args: string[],
+  cwd: string,
+): { status: number; stdout: string; stderr: string } {
   const result = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
@@ -187,7 +193,11 @@ function ensureRules(repo: string): { cp: string; classes: string } | { error: s
     },
   );
   if ((built.status ?? 1) !== 0 || !existsSync(cpFile)) {
-    const tail = `${built.stdout ?? ""}\n${built.stderr ?? ""}`.trim().split(/\r?\n/).slice(-12).join("\n");
+    const tail = `${built.stdout ?? ""}\n${built.stderr ?? ""}`
+      .trim()
+      .split(/\r?\n/)
+      .slice(-12)
+      .join("\n");
     return { error: `maven:arch: could not resolve ArchUnit ${ARCHUNIT_VERSION}. ${tail}` };
   }
   const cp = readFileSync(cpFile, "utf8").trim();
@@ -197,9 +207,15 @@ function ensureRules(repo: string): { cp: string; classes: string } | { error: s
   mkdirSync(classes, { recursive: true });
   const source = join(dir, "ArchitectureRules.java");
   writeFileSync(source, RULES_JAVA);
-  const compiled = run("javac", ["--release", "21", "-encoding", "UTF-8", "-cp", cp, "-d", classes, source], dir);
+  const compiled = run(
+    "javac",
+    ["--release", "21", "-encoding", "UTF-8", "-cp", cp, "-d", classes, source],
+    dir,
+  );
   if (compiled.status !== 0) {
-    return { error: `maven:arch: failed to compile the core rule. ${compiled.stderr || compiled.stdout}` };
+    return {
+      error: `maven:arch: failed to compile the core rule. ${compiled.stderr || compiled.stdout}`,
+    };
   }
   return { cp, classes };
 }
