@@ -24,8 +24,9 @@ npm --prefix packages/gauntlet-gates test   # maven fixtures, needs JDK 21 + mvn
 ```
 
 - `src/adapter.ts` — L1 contract `{command,args,parser}` -> `{ran,total,metric}`, fail-closed `stack`.
-- `src/maven.ts` — maven L2 skeleton: one reactor run (`process-test-classes` + pinned
-  surefire), per-module reports, freshness, pom guard.
+- `src/maven.ts` — maven L2 runner: one reactor run (`process-test-classes` + pinned
+  surefire + pinned JaCoCo), per-module reports, freshness, pom guard. S2 adds
+  `maven-jacoco.ts` and `maven-no-cheat.ts`.
 - `src/l0.ts` — L0 gate list, `l0-config` validation (every stack; for maven also that policy-base
   protects the build files, that protectedGlobs does not list them, and reactor-module
   coverage of the implementation globs), runner-owned L0

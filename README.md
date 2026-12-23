@@ -79,7 +79,7 @@ node packages/create-ai-gauntlet/bin/create-ai-gauntlet.js adopt /path/to/app --
 
 Details: [docs/ADOPT.md](./docs/ADOPT.md).
 
-**Maven (ADD-POLY S1, walking skeleton):** no package.json needed in the app.
+**Maven (ADD-POLY S2):** no package.json needed in the app.
 
 ```bash
 node packages/create-ai-gauntlet/bin/create-ai-gauntlet.js adopt /path/to/maven-app --stack maven
@@ -87,14 +87,19 @@ npm ci --prefix packages/gauntlet-gates # pinned runner deps (tsx, js-yaml)
 node packages/gauntlet-gates/run.mjs --root /path/to/maven-app # JDK 21 + mvn on PATH
 ```
 
-S1 runs policy-base, `stack`, `l0-config`, the L0 gates (protect-specs, holes-review, spec-code,
+S2 runs policy-base, `stack`, `l0-config`, the L0 gates (protect-specs, holes-review, spec-code,
 adr-lint, sdd-presence, secrets-scan, spec-sync D11/D13), module coverage of the
 holes-review/spec-code globs, whole-file protection of `pom.xml`/`.mvn/**`/`mvnw*` by
-policy-base (only `policy-change-approved` needed), a pom guard, and one reactor run
-(`process-test-classes` + pinned surefire) with per-module report checks and freshness. Adopt
-also writes a base-run `.github/workflows/policy-base.yml` pinned to the kit SHA. It does **not**
-yet run JaCoCo, PIT, ArchUnit, Cucumber or no-cheat Java (S2-S4). See
-[ADR-0001](./docs/adr/ADR-0001-add-poly.md).
+policy-base (only `policy-change-approved` needed; there is still no semantic pom diff), a pom
+guard, and one reactor run (`process-test-classes` + pinned surefire + pinned JaCoCo) with
+per-module report checks and freshness. S2 also checks pinned JaCoCo coverage (missed
+lines/branches against the base `.gauntlet/coverage-baseline.json`, and at least 80% coverage
+of new or modified executable lines), Java no-cheat (skipped tests must not increase versus
+that baseline), and executed test count/class baselines. Adopt also writes a base-run
+`.github/workflows/policy-base.yml` pinned to the kit SHA. Adopt does **not** generate
+`.gauntlet/coverage-baseline.json`; a missing baseline fails closed. It does **not** yet run
+PIT, ArchUnit, Cucumber or a semantic pom diff. See
+[ADR-0001](./docs/adr/ADR-0001-add-poly.md) and [LIMITATIONS](./docs/LIMITATIONS.md) items 15-16.
 
 ### 4) Verify the whole kit (CI locally)
 
@@ -202,7 +207,7 @@ Todo is `strict` (D3 fail). The template is `lenient` (D3 warn).
 **Phase 3 / not default kit gates:**
 
 - Perf/ORM budgets in the **consuming** app, when it has a workload
-- Other stacks: Maven is a walking skeleton only (ADD-POLY S1); Gradle not started
+- Other stacks: Maven is ADD-POLY S2 (JaCoCo, Java no-cheat, test baselines); PIT, ArchUnit and Maven contract gates are later; Gradle not started
 - Regex inflation in secrets-scan — gitleaks covers history in CI instead
 
 ## License
