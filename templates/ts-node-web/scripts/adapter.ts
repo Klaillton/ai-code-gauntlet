@@ -6,7 +6,7 @@
  *   The core runs the command, then the parser turns raw output into counts. `ran: false`
  *   or `total === 0` is FAIL in the core, never in the adapter (a parser cannot pass itself).
  * - L2: concrete adapters. `npm` = today's config gates at parity (exit-code parser);
- *   `maven` = walking skeleton (see maven.ts). `gradle` is not implemented yet (FAIL).
+ *   `maven` = S3 adapters (see maven.ts). `gradle` is not implemented yet (FAIL).
  * - `stack` comes from the BASE config (policy-base). Missing, unknown, or not matching the
  *   build files on disk is FAIL.
  */

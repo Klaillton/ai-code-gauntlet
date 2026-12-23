@@ -82,7 +82,12 @@ function run(name: string, prepare?: (root: string) => void, options: RunOptions
   ]) {
     delete env[key];
   }
-  for (const key of ["ALLOW_SPEC_EDIT", "SPEC_SYNC_APPROVED", "HOLES_REVIEW_APPROVED"]) {
+  for (const key of [
+    "ALLOW_SPEC_EDIT",
+    "ALLOW_DEPS_EDIT",
+    "SPEC_SYNC_APPROVED",
+    "HOLES_REVIEW_APPROVED",
+  ]) {
     delete env[key];
   }
   Object.assign(env, options.env);
@@ -148,6 +153,7 @@ function gateOk(r: Run, id: string): boolean | undefined {
 before(() => {
   const mvn = spawnSync(process.env.GAUNTLET_MVN ?? "mvn", ["-v"], {
     encoding: "utf8",
+    shell: process.platform === "win32",
   });
   assert.equal(mvn.status, 0, "mvn is required for the maven fixtures (fail closed, not skipped)");
 });
@@ -351,7 +357,13 @@ describe("maven walking skeleton (S1)", () => {
   it("nested module pom + .mvn/extensions.xml: policy-base alone blocks; policy grant suffices", () => {
     const touch = (root: string): void => {
       const pom = join(root, "core", "pom.xml");
-      writeFileSync(pom, readFileSync(pom, "utf8").replace("</project>", "<!-- x --></project>"));
+      writeFileSync(
+        pom,
+        readFileSync(pom, "utf8").replace(
+          "<packaging>jar</packaging>",
+          "<packaging>jar</packaging>\n  <description>touched</description>",
+        ),
+      );
       mkdirSync(join(root, ".mvn"), { recursive: true });
       writeFileSync(join(root, ".mvn", "extensions.xml"), "<extensions/>\n");
     };
@@ -586,5 +598,68 @@ describe("maven S2: JaCoCo, no-cheat Java, test baseline", () => {
       },
     );
     assertCapabilityFail(r, "maven:test-baseline", /executed test count decreased: 1 < base baseline 2/);
+  });
+});
+
+describe("maven S3: PIT, CRAP, ArchUnit", () => {
+  const implEnv = { HOLES_REVIEW_APPROVED: "1", SPEC_SYNC_APPROVED: "1" };
+
+  it("PIT kill score below 80% when a changed method is uncovered", () => {
+    const r = run("ok-single", undefined, {
+      env: implEnv,
+      change: (root) =>
+        writeGreeter(
+          root,
+          '  public static String greet(String name) { return "hello " + name; }\n  public static String unused(String name) { return "bye " + name; }',
+        ),
+    });
+    assertCapabilityFail(r, "maven:pit", /kill score .* below 80%/);
+  });
+
+  it("CRAP above 8 on an uncovered changed method is FAIL", () => {
+    const r = run("ok-single", undefined, {
+      env: implEnv,
+      change: (root) =>
+        writeGreeter(
+          root,
+          [
+            '  public static String greet(String name) { return "hello " + name; }',
+            "  public static String messy(String name) {",
+            '    if (name == null) { return "a"; }',
+            '    if (name.isEmpty()) { return "b"; }',
+            '    if (name.length() > 2 && name.contains("x")) { return "c"; }',
+            "    return name;",
+            "  }",
+          ].join("\n"),
+        ),
+    });
+    assertCapabilityFail(r, "maven:crap", /messy CRAP .* exceeds max 8/);
+  });
+
+  it("ArchUnit fails a changed main class that uses a package forbidden on the base", () => {
+    const r = run(
+      "ok-single",
+      (root) => {
+        const file = join(root, "gauntlet.config.json");
+        const config = JSON.parse(readFileSync(file, "utf8")) as { javaArch?: unknown };
+        config.javaArch = { forbiddenPackages: ["java.util.."] };
+        writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+      },
+      {
+        env: implEnv,
+        change: (root) =>
+          writeGreeter(
+            root,
+            [
+              "  public static String greet(String name) {",
+              "    java.util.ArrayList<String> one = new java.util.ArrayList<>();",
+              '    one.add("hello " + name);',
+              "    return one.get(0);",
+              "  }",
+            ].join("\n"),
+          ),
+      },
+    );
+    assertCapabilityFail(r, "maven:arch", /Architecture Violation|resideInAnyPackage|java\.util/);
   });
 });

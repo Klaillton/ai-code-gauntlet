@@ -167,7 +167,7 @@ Detalhes: [`ADR-secrets-privacy.md`](./ADR-secrets-privacy.md).
 
 ## Apps não-TypeScript
 
-O adapter completo é **TypeScript** (npm). Java/Maven tem só o walking skeleton do ADD-POLY S1:
+O adapter completo é **TypeScript** (npm). Java/Maven está no ADD-POLY S3 (JaCoCo, no-cheat, baseline de testes, diff semântico do pom, PIT, CRAP e ArchUnit). S4 ainda não:
 
 ```bash
 node packages/create-ai-gauntlet/bin/create-ai-gauntlet.js adopt /path/to/maven-app --stack maven
@@ -178,10 +178,10 @@ node packages/gauntlet-gates/run.mjs --root /path/to/maven-app   # JDK 21 + mvn 
 - O app não precisa de package.json nem de `scripts/`; o runner é o kit num SHA fixado
 - `stack: maven` + `gates[]` só com os ids L0 (`{ "id": "protect-specs" }`, ...) — o core escolhe os comandos; faltar um L0, ter `command`/`args` ou um id não-L0 = FAIL (`l0-config`; no npm o L0 tem de ser exatamente `npm run <id>`)
 - `adopt --stack maven` também escreve `.github/workflows/policy-base.yml` (base-run, `pull_request_target`, kit fixado por SHA via `--kit-ref <sha>` ou o HEAD do kit); torná-lo status required
-- S1 corre: policy-base, `stack`, `l0-config`, gates L0 (protect-specs, holes-review, spec-code, adr-lint, sdd-presence, secrets-scan, spec-sync D11/D13), pom guard, uma invocação de reactor (`process-test-classes` + surefire fixado) com relatórios por módulo + freshness
-- `pom.xml` (todos os níveis), `.mvn/**`, `mvnw`, `mvnw.cmd` são protegidos como ficheiro inteiro até S2: qualquer mudança exige só `policy-change-approved` (policy-base); não vão no `protectedGlobs` (o `l0-config` falha se forem), por isso nunca `specs-approved`. No S2 o diff semântico do pom separa `deps-approved` (dependências) de `policy-change-approved`
+- S3 corre: policy-base, `stack`, `l0-config`, gates L0 (protect-specs, holes-review, spec-code, adr-lint, sdd-presence, secrets-scan, spec-sync D11/D13), pom guard, uma invocação de reactor (`process-test-classes` + surefire fixado + JaCoCo) com relatórios por módulo, freshness, no-cheat Java, baseline de testes, PIT (kill ≥ 80% nas classes main alteradas), CRAP ≤ 8 e ArchUnit
+- `pom.xml` (todos os níveis) passa pelo diff semântico: só coordenadas de dependência exigem `deps-approved`; o resto do pom exige `policy-change-approved`. `.mvn/**`, `mvnw`, `mvnw.cmd`, `junit-platform.properties` e `lombok.config` são política no ficheiro inteiro. Não vão no `protectedGlobs` (o `l0-config` falha se forem), por isso nunca `specs-approved`
 - Módulo novo no reactor: `l0-config` falha nomeando o módulo até os globs `<módulo>/src/main/**` de `holesReview`/`specCode` serem adicionados (mudança de política)
-- Ainda **não**: JaCoCo, PIT, ArchUnit, Cucumber, no-cheat Java, diff semântico do pom
+- Ainda **não** (S4): Cucumber/Testcontainers, openapi-diff, Gradle
 - **Não** mapeie gates para `mvn verify` com comandos livres: com `stack` fail-closed, um tree npm com `pom.xml` falha
 - `stack` é obrigatório no `gauntlet.config.json` (lido do base); sem ele o verify falha
 - Ver `docs/adr/ADR-0001-add-poly.md`

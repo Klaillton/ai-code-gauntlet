@@ -7,12 +7,12 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
 
 ## Scope in numbers
 
-| What                            | npm stack (template, Todo)                                                  | Maven stack (ADD-POLY S2)               |
+| What                            | npm stack (template, Todo)                                                  | Maven stack (ADD-POLY S3)               |
 | ------------------------------- | --------------------------------------------------------------------------- | --------------------------------------- |
-| Gates in `gates[]`              | 21                                                                          | 7 L0 gates + reactor test run           |
+| Gates in `gates[]`              | 21                                                                          | 7 L0 gates + reactor + PIT/CRAP/ArchUnit |
 | Built-in steps before `gates[]` | 3 (`policy-base`, `stack`, `l0-config`)                                     | 3 (`policy-base`, `stack`, `l0-config`) |
 | Coverage floor                  | 90 lines / 90 functions / 70 branches / 90 statements, `src/domain/**` only | JaCoCo base missed lines/branches + ≥80% diff |
-| Mutation                        | `src/domain` only, threshold 80, core operator set (not Stryker)            | none (PIT is S3)                        |
+| Mutation                        | `src/domain` only, threshold 80, core operator set (not Stryker)            | PIT ≥80% on changed main classes        |
 | Contract (`openapi-diff`, D13)  | yes                                                                         | none (S4)                               |
 | Strictness                      | Todo `strict`; template `lenient` (D3 is a warning)                         | n/a                                     |
 | Gradle                          | n/a                                                                         | not implemented; `stack: gradle` fails  |
@@ -101,21 +101,29 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
     (`"AKIA" + "…"`), hex or unicode tricks, generic high-entropy strings and JWTs pass. Local
     verify does not scan git history; only the kit's own `gitleaks` CI job does.
 
-## Maven (ADD-POLY S2)
+## Maven (ADD-POLY S3)
 
-15. **Java still has no PIT mutation, ArchUnit, `openapi-diff` or Maven D13 (S3–S4).** S2 adds
-    pinned JaCoCo coverage (absolute missed lines/branches vs base + ≥ 80% diff coverage), Java
-    no-cheat (`skippedTests` delta vs base, diff warnings, protected `.mvn/**` and
-    `junit-platform.properties`), and executed test count/class baselines. Until S3–S4,
-    `openapi/openapi.yaml` changes are only caught as a protected path, and the contract is
-    reviewed by hand.
+15. **Java still has no Cucumber, Testcontainers, or `openapi-diff` (S4).** S3 adds PIT
+    (kill score ≥ 80% on main classes changed vs the base; timeouts are not kills; zero
+    mutants on a changed class fails; an unchanged diff skips), CRAP ≤ 8 per changed main
+    method from JaCoCo line coverage, and ArchUnit 1.5.1 (compiled main code must not depend
+    on JUnit, Mockito, Testcontainers, or Hamcrest). Extra forbidden packages are read only
+    from the base `javaArch.forbiddenPackages`. `openapi/openapi.yaml` changes are still only
+    a protected path, and the contract is reviewed by hand. A PIT coordinate hidden behind a
+    Maven property is not the element `org.pitest`, so the pom guard does not see it until
+    that text changes.
 15b. **`create-ai-gauntlet adopt --stack maven` does not auto-generate
     `.gauntlet/coverage-baseline.json` yet.** Adopting repos must commit an initial
     `.gauntlet/coverage-baseline.json` matching their base missed counts, skipped/executed counts,
     and test classes (missing baseline fails closed).
-16. **Any `pom.xml`, `.mvn/**` or `mvnw*` change needs `policy-change-approved` as a whole file.**
-    There is no semantic pom diff yet, so a dependency bump and a plugin change look the same
-    to the approver.
+16. **Pom dependency bumps and plugin edits take different grants.** policy-base classifies
+    the XML. Dependency and dependencyManagement coordinates need `deps-approved`. A plugin,
+    parent, property, module, or other change needs `policy-change-approved`. Both need both
+    grants. The classifier does not resolve an effective POM, so a plugin that arrives from an
+    unchanged parent is invisible, and a property used only as a dependency version is still
+    policy. `system` scope and `systemPath` are policy. `.mvn/**`, `mvnw*`,
+    `junit-platform.properties`, and `lombok.config` stay whole-file policy changes. The Maven
+    Enforcer Plugin is not run.
 17. **Bumping the pinned kit SHA in a consumer is manual.** A consumer keeps the gates of the SHA
     it pins until someone opens that policy change.
 18. **The consumer `policy-base` job fetches the kit anonymously.** The hardened fetch (`git init`

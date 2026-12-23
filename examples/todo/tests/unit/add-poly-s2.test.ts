@@ -352,7 +352,10 @@ describe("ADD-POLY S2: no-cheat Java, failsafe reports, protected paths, test-cl
     expect(isMavenBuildPath("junit-platform.properties")).toBe(true);
     expect(isMavenBuildPath("src/test/resources/junit-platform.properties")).toBe(true);
     expect(isMavenBuildPath("core/src/test/resources/junit-platform.properties")).toBe(true);
+    expect(isMavenBuildPath("lombok.config")).toBe(true);
+    expect(isMavenBuildPath("core/lombok.config")).toBe(true);
     expect(isProtectedPolicyPath("src/test/resources/junit-platform.properties", "")).toBe(true);
+    expect(isProtectedPolicyPath("core/lombok.config", "")).toBe(true);
     expect(isProtectedPolicyPath(".gauntlet/coverage-baseline.json", "")).toBe(true);
   });
 

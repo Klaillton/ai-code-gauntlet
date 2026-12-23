@@ -8,9 +8,12 @@
  * - Semantic JSON diff base→head, deny by default: any added/removed/changed key needs
  *   the human grant. Only exception: adding or altering `contract.cases` entries
  *   (D13 requires it). Removing a `contract.cases` entry needs the grant.
- * - `scripts/**`, Maven build files (`pom.xml`, `.mvn/**`, `mvnw*`), test/mutation runner
- *   configs, `tsconfig*.json`, `eslint.config.*`, `.eslintrc*` (tree-relative) and repo-root `.github/**` changed base→head need the
- *   same grant. `.prettierrc` is intentionally excluded (formatting only).
+ * - `scripts/**`, Maven build files (`.mvn/**`, `mvnw*`, `lombok.config`, `junit-platform.properties`),
+ *   test/mutation runner configs, `tsconfig*.json`, `eslint.config.*`, `.eslintrc*` (tree-relative)
+ *   and repo-root `.github/**` changed base→head need the same grant. A `pom.xml` diff is
+ *   classified (ADD-POLY S2): dependency coordinates only need `deps-approved`; anything else
+ *   needs this grant; both changes need both grants. `.prettierrc` is intentionally excluded
+ *   (formatting only).
  * - Grant (app-identity-2, `human-grant.ts`): in CI, PR label `policy-change-approved` plus an
  *   APPROVED review by the repo OWNER on the exact head SHA; locally, `POLICY_CHANGE_APPROVED=1`.
  *   A committed `allow*` / `approved` flag counts only when it is already true in base.
@@ -30,6 +33,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { gitOutput, parseRawDiffZ } from "./changed-files.js";
 import { type GitHubFetch, resolveHumanGrant } from "./human-grant.js";
+import { classifyPomXml, type PomClass } from "./pom-semantic.js";
 import {
   type ChangedEntry,
   INSTRUCTION_PATH_PATTERNS,
@@ -418,15 +422,17 @@ function isKitPolicySource(repoRel: string): boolean {
 }
 
 /**
- * ADD-POLY: Maven build files as whole files (any `pom.xml`, `.mvn/**`, `mvnw`, `mvnw.cmd`).
- * A pom plugin bound before the test goal could forge a surefire report; until S2's semantic
- * pom diff, any change to them needs the policy grant.
+ * ADD-POLY: Maven build files (`pom.xml`, `.mvn/**`, `mvnw`, `mvnw.cmd`,
+ * `junit-platform.properties`, `lombok.config`). `pom.xml` is still a protected path;
+ * `classifyPomXml` decides which grant a pom diff needs. The other files are policy
+ * as a whole file. `lombok.config` changes what the compiler generates.
  */
 export function isMavenBuildPath(treeRel: string): boolean {
   const name = basename(treeRel);
   return (
     name === "pom.xml" ||
     name === "junit-platform.properties" ||
+    name === "lombok.config" ||
     treeRel.startsWith(".mvn/") ||
     treeRel.includes("/.mvn/") ||
     treeRel === "mvnw" ||
@@ -561,6 +567,11 @@ const GRANT_HINT =
   `Human grant (app-identity-2): PR label ${POLICY_GRANT_LABEL} + an APPROVED review by the repo ` +
   `OWNER (author_association OWNER) on the exact head SHA (local runs: ${POLICY_GRANT_ENV}=1).`;
 
+const DEPS_GRANT_HINT =
+  "Human grant (app-identity-2): PR label deps-approved + an APPROVED review by the repo " +
+  "OWNER (author_association OWNER) on the exact head SHA (local runs: ALLOW_DEPS_EDIT=1), " +
+  "or allowDepsEdit: true already on the base branch.";
+
 function checkBase(
   cwd: string,
   env: NodeJS.ProcessEnv,
@@ -624,6 +635,113 @@ export type PolicyRunOptions = {
   fetchJson?: GitHubFetch;
 };
 
+type PomBlob = { status: "absent" } | { status: "error" } | { status: "text"; text: string };
+
+function repoPathOf(prefix: string, treeRel: string): string {
+  const scope = prefix.replace(/\/$/, "");
+  const rel = treeRel.replaceAll("\\", "/");
+  return scope.length === 0 ? rel : `${scope}/${rel}`;
+}
+
+function blobFromGit(cwd: string, rev: string, repoPath: string): PomBlob {
+  const spec = `${rev}:${repoPath}`;
+  if (git(cwd, ["cat-file", "-e", spec]) === undefined) {
+    return { status: "absent" };
+  }
+  const shown = git(cwd, ["show", spec]);
+  return shown === undefined ? { status: "error" } : { status: "text", text: shown };
+}
+
+function blobFromDisk(cwd: string, treeRel: string): PomBlob {
+  try {
+    const abs = resolve(cwd, treeRel);
+    if (lstatSync(abs).isSymbolicLink()) {
+      return { status: "error" };
+    }
+    return { status: "text", text: readFileSync(abs, "utf8") };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" ? { status: "absent" } : { status: "error" };
+  }
+}
+
+function xmlOf(blob: PomBlob): string | null | undefined {
+  if (blob.status === "error") {
+    return undefined;
+  }
+  return blob.status === "absent" ? null : blob.text;
+}
+
+function classifyPomPath(
+  cwd: string,
+  prefix: string,
+  treeRel: string,
+  baseRef: string,
+  headRef: string | undefined,
+): PomClass {
+  const repoPath = repoPathOf(prefix, treeRel);
+  const baseBlob = blobFromGit(cwd, baseRef, repoPath);
+  const headBlob =
+    headRef === undefined
+      ? blobFromDisk(cwd, treeRel)
+      : blobFromGit(cwd, headRef, repoPath);
+  const baseXml = xmlOf(baseBlob);
+  const headXml = xmlOf(headBlob);
+  if (baseXml === undefined || headXml === undefined) {
+    return "policy";
+  }
+  return classifyPomXml(baseXml, headXml);
+}
+
+function splitProtectedPaths(
+  cwd: string,
+  prefix: string,
+  entries: readonly ChangedEntry[],
+  baseRef: string,
+  headRef: string | undefined,
+): { policy: string[]; deps: string[] } {
+  const policy: string[] = [];
+  const deps: string[] = [];
+  for (const path of entries
+    .map((entry) => entry.path)
+    .filter((file) => isProtectedPolicyPath(file, prefix))
+    .sort((a, b) => a.localeCompare(b))) {
+    if (basename(path) !== "pom.xml") {
+      policy.push(path);
+      continue;
+    }
+    const kind = classifyPomPath(cwd, prefix, path, baseRef, headRef);
+    if (kind === "policy" || kind === "both") {
+      policy.push(path);
+    }
+    if (kind === "deps" || kind === "both") {
+      deps.push(path);
+    }
+  }
+  return { policy, deps };
+}
+
+function depsChangeAllowed(
+  allowDepsEdit: boolean,
+  env: NodeJS.ProcessEnv,
+  headRef: string | undefined,
+  fetchJson: GitHubFetch | undefined,
+): { allowed: boolean; reason: string } {
+  if (allowDepsEdit) {
+    return {
+      allowed: true,
+      reason: "base-branch gauntlet.config.json allowDepsEdit=true",
+    };
+  }
+  return resolveHumanGrant({
+    label: "deps-approved",
+    envFlag: "ALLOW_DEPS_EDIT",
+    env,
+    ...(headRef === undefined ? {} : { headRef }),
+    ...(fetchJson === undefined ? {} : { fetchJson }),
+  });
+}
+
 export function runPolicyBase(
   cwd = process.cwd(),
   env: NodeJS.ProcessEnv = process.env,
@@ -683,17 +801,32 @@ export function runPolicyBase(
     findings.push(fail(`policy-base: git diff ${range} failed; cannot prove protected paths.`));
     return done(findings);
   }
-  const touched = entries
-    .map((entry) => entry.path)
-    .filter((file) => isProtectedPolicyPath(file, prefix));
-  if (touched.length > 0) {
+  const split = splitProtectedPaths(cwd, prefix, entries, base.ref, headRef);
+  if (split.policy.length > 0) {
     findings.push(
       granted.allowed
         ? info(
-            `policy-base: protected policy paths granted via ${granted.reason}: ${touched.join(", ")}`,
+            `policy-base: protected policy paths granted via ${granted.reason}: ${split.policy.join(", ")}`,
           )
         : fail(
-            `policy-base: protected policy paths changed vs base ${base.ref} without human grant: ${touched.join(", ")}. ${GRANT_HINT} Grant check: ${granted.reason}.`,
+            `policy-base: protected policy paths changed vs base ${base.ref} without human grant: ${split.policy.join(", ")}. ${GRANT_HINT} Grant check: ${granted.reason}.`,
+          ),
+    );
+  }
+  if (split.deps.length > 0) {
+    const depsGrant = depsChangeAllowed(
+      baseConfig.allowDepsEdit === true,
+      env,
+      headRef,
+      fetchJson,
+    );
+    findings.push(
+      depsGrant.allowed
+        ? info(
+            `policy-base: pom dependency changes granted via ${depsGrant.reason}: ${split.deps.join(", ")}`,
+          )
+        : fail(
+            `policy-base: pom dependency changes vs base ${base.ref} need deps-approved: ${split.deps.join(", ")}. ${DEPS_GRANT_HINT} Grant check: ${depsGrant.reason}.`,
           ),
     );
   }
