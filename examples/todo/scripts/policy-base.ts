@@ -682,9 +682,7 @@ function classifyPomPath(
   const repoPath = repoPathOf(prefix, treeRel);
   const baseBlob = blobFromGit(cwd, baseRef, repoPath);
   const headBlob =
-    headRef === undefined
-      ? blobFromDisk(cwd, treeRel)
-      : blobFromGit(cwd, headRef, repoPath);
+    headRef === undefined ? blobFromDisk(cwd, treeRel) : blobFromGit(cwd, headRef, repoPath);
   const baseXml = xmlOf(baseBlob);
   const headXml = xmlOf(headBlob);
   if (baseXml === undefined || headXml === undefined) {
@@ -814,12 +812,7 @@ export function runPolicyBase(
     );
   }
   if (split.deps.length > 0) {
-    const depsGrant = depsChangeAllowed(
-      baseConfig.allowDepsEdit === true,
-      env,
-      headRef,
-      fetchJson,
-    );
+    const depsGrant = depsChangeAllowed(baseConfig.allowDepsEdit === true, env, headRef, fetchJson);
     findings.push(
       depsGrant.allowed
         ? info(
