@@ -12,7 +12,7 @@ npm run gates:check   # fail if those copies drifted
 
 Root `npm run verify` runs `gates:check` first.
 
-## Pinned runner (ADD-POLY S1)
+## Pinned runner (ADD-POLY S3)
 
 `run.mjs` runs this checkout's `src/verify.ts` against a consumer tree that has no
 package.json (tsx comes from this package's lockfile):
@@ -24,8 +24,9 @@ npm --prefix packages/gauntlet-gates test   # maven fixtures, needs JDK 21 + mvn
 ```
 
 - `src/adapter.ts` — L1 contract `{command,args,parser}` -> `{ran,total,metric}`, fail-closed `stack`.
-- `src/maven.ts` — maven L2 skeleton: one reactor run (`process-test-classes` + pinned
-  surefire), per-module reports, freshness, pom guard.
+- `src/maven.ts` — maven L2 (ADD-POLY S3): one reactor run (`process-test-classes` + pinned
+  surefire + JaCoCo), per-module reports, freshness, pom guard, no-cheat Java, test-class
+  baseline, PIT, CRAP, and ArchUnit.
 - `src/l0.ts` — L0 gate list, `l0-config` validation (every stack; for maven also that policy-base
   protects the build files, that protectedGlobs does not list them, and reactor-module
   coverage of the implementation globs), runner-owned L0

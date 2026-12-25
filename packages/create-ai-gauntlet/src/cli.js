@@ -761,6 +761,7 @@ Needs JDK 21, Maven (\`mvn\` on PATH) and git with \`origin/main\` fetched.
 - Semantic pom diff: dependency coordinates need \`deps-approved\`; any other pom change needs
   \`policy-change-approved\`. \`.mvn/**\`, \`mvnw\`, \`mvnw.cmd\`, \`junit-platform.properties\`
   and \`lombok.config\` are whole-file policy changes. None of these belong in \`protectedGlobs\`.
+  \`.gauntlet/**\` also needs \`policy-change-approved\`.
 - l0-config also FAILs when a reactor module's \`src/main/**\` is not covered by
   \`holesReview\`/\`specCode\` implementationGlobs: adding a module means adding its glob
   (a policy change).
