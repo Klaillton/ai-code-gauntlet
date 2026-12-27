@@ -85,6 +85,47 @@ export const MAVEN_BUILD_GLOBS = [
   "mvnw.cmd",
 ] as const;
 
+/**
+ * Gradle build files protected by policy-base (`isGradleBuildPath`), whole-file policy that
+ * needs `policy-change-approved` (never `deps-approved`). Like the Maven build files, they
+ * must NOT be in agent.protectedGlobs.
+ */
+export const GRADLE_BUILD_GLOBS = [
+  "**/build.gradle",
+  "**/build.gradle.kts",
+  "**/settings.gradle",
+  "**/settings.gradle.kts",
+  "**/*.gradle",
+  "**/*.gradle.kts",
+  "**/gradle.properties",
+  "**/gradlew",
+  "**/gradlew.bat",
+  "**/gradle/**",
+  "**/buildSrc/**",
+] as const;
+
+/** Tree-relative probes for the Gradle build paths, root and nested modules. */
+const GRADLE_BUILD_PROBES = [
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+  "module/build.gradle.kts",
+  "sub/mod/build.gradle",
+  "init.gradle",
+  "gradle.properties",
+  "module/gradle.properties",
+  "gradlew",
+  "gradlew.bat",
+  "module/gradlew",
+  "gradle/libs.versions.toml",
+  "gradle/wrapper/gradle-wrapper.properties",
+  "gradle/wrapper/gradle-wrapper.jar",
+  "module/gradle/libs.versions.toml",
+  "buildSrc/src/main/kotlin/Deps.kt",
+  "module/buildSrc/build.gradle.kts",
+];
+
 /** Tree-relative probes for the 4 build paths (+ every real module pom). */
 function buildFileProbes(poms: readonly string[]): string[] {
   return [
@@ -121,6 +162,12 @@ export function checkBuildFilesProtected(
     .map(
       (path) =>
         `policy-base does not protect ${path}: maven build files are classified by policy-base`,
+    )
+    .concat(
+      GRADLE_BUILD_PROBES.filter((path) => !isProtected(path, "")).map(
+        (path) =>
+          `policy-base does not protect ${path}: gradle build files are whole-file policy (policy-change-approved)`,
+      ),
     );
 }
 
@@ -157,6 +204,11 @@ export function checkMavenL0Coverage(root: string, config: unknown): string[] {
   for (const glob of MAVEN_BUILD_GLOBS.filter((g) => protectedGlobs.includes(g))) {
     problems.push(
       `agent.protectedGlobs must not list "${glob}": policy-base owns maven build files (never specs-approved)`,
+    );
+  }
+  for (const glob of GRADLE_BUILD_GLOBS.filter((g) => protectedGlobs.includes(g))) {
+    problems.push(
+      `agent.protectedGlobs must not list "${glob}": policy-base owns gradle build files (never specs-approved)`,
     );
   }
   const scopes: [string, string[]][] = [

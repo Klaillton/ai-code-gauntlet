@@ -95,7 +95,9 @@ no-cheat Java, and a test-class baseline. Changed main classes then get PIT (kil
 least 80%; timeouts are not kills) and CRAP at most 8 from JaCoCo. ArchUnit checks compiled
 main classes against test libraries. A pom diff that only changes dependency coordinates
 needs `deps-approved`. Any other pom change, and `.mvn/**`, `mvnw*`, or `lombok.config`,
-needs `policy-change-approved`. `org.pitest` in a pom fails the guard. Adopt also writes a
+needs `policy-change-approved`. Gradle build files (`*.gradle(.kts)` at any depth,
+`gradle/**` including the whole `libs.versions.toml`, `gradlew*`, `gradle.properties`,
+`buildSrc/**`) also need `policy-change-approved`. `org.pitest` in a pom fails the guard. Adopt also writes a
 base-run `.github/workflows/policy-base.yml` pinned to the kit SHA. It does **not** yet run
 Cucumber or openapi-diff (S4). See
 [ADR-0001](./docs/adr/ADR-0001-add-poly.md).
