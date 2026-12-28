@@ -209,7 +209,10 @@ export function pitArgs(
 }
 
 function tail(text: string): string {
-  const lines = text.trim().split(/\r?\n/).filter((line) => line.trim().length > 0);
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0);
   return lines.slice(-12).join("\n");
 }
 
@@ -273,14 +276,22 @@ export function pitAdapter(
       }
       const classes = [...byModule.values()].flat();
       const moduleDirs = [...byModule.keys()];
-      console.info(`maven:pit: mutating ${classes.filter((name) => !name.endsWith("$*")).join(", ")}`);
+      console.info(
+        `maven:pit: mutating ${classes.filter((name) => !name.endsWith("$*")).join(", ")}`,
+      );
       const run = runMvn(pitArgs(stage, repo, moduleDirs, classes), stage);
       const detail: string[] = [];
       let total = 0;
       let killed = 0;
       let hardFail = 0;
       for (const dir of moduleDirs) {
-        const report = join(stage, dir === "." ? "" : dir, "target", "pit-reports", "mutations.xml");
+        const report = join(
+          stage,
+          dir === "." ? "" : dir,
+          "target",
+          "pit-reports",
+          "mutations.xml",
+        );
         let xml: string;
         try {
           xml = readFileSync(report, "utf8");
@@ -317,7 +328,12 @@ export function pitAdapter(
         detail.push(`maven:pit: mvn exited ${run.status}. ${tail(run.stderr || run.stdout)}`);
       }
       const score = total === 0 ? 0 : (killed / total) * 100;
-      if (total > 0 && hardFail === 0 && score < PIT_MIN_PERCENT && !detail.some((line) => line.includes("kill score"))) {
+      if (
+        total > 0 &&
+        hardFail === 0 &&
+        score < PIT_MIN_PERCENT &&
+        !detail.some((line) => line.includes("kill score"))
+      ) {
         detail.push(
           `maven:pit: kill score ${score.toFixed(0)}% (${killed}/${total}) is below ${PIT_MIN_PERCENT}%`,
         );

@@ -258,6 +258,7 @@ describe("agent instruction files: adversarial (Gate 2026-12-07)", () => {
       "human-grant.ts",
       "instruction-files.ts",
       "changed-files.ts",
+      "pom-semantic.ts",
     ]) {
       copyFileSync(resolve("scripts", name), join(base, name));
     }

@@ -182,9 +182,7 @@ type Split = { kept?: PomNode; deps: string[]; poison: boolean };
 
 function splitNode(node: PomNode, ancestors: readonly string[]): Split {
   const extract =
-    node.name === "dependency" &&
-    ancestors.includes("dependencies") &&
-    !underBuild(ancestors);
+    node.name === "dependency" && ancestors.includes("dependencies") && !underBuild(ancestors);
   if (extract) {
     return { deps: [serialize(node)], poison: isSystemDep(node) };
   }
