@@ -121,8 +121,13 @@ Each entry says what passes, why, and whether a fix is planned. Facts are as of 
     parent, property, module, or other change needs `policy-change-approved`. Both need both
     grants. The classifier does not resolve an effective POM, so a plugin that arrives from an
     unchanged parent is invisible, and a property used only as a dependency version is still
-    policy. `system` scope and `systemPath` are policy. `.mvn/**`, `mvnw*`,
-    `junit-platform.properties`, and `lombok.config` stay whole-file policy changes. The Maven
+    policy. `system` scope, `systemPath`, `<scope>import</scope>`, and `<dependency>` inside
+    `<profile>` are policy (`policy-change-approved`). `.mvn/**`, `mvnw*`,
+    `junit-platform.properties`, and `lombok.config` stay whole-file policy changes. Gradle build
+    files are whole-file policy changes that need `policy-change-approved`, never
+    `deps-approved`: `build.gradle(.kts)`, `settings.gradle(.kts)`, `gradle/**` (wrapper and the
+    whole `libs.versions.toml`), `gradlew`, `gradlew.bat`, `gradle.properties`, `buildSrc/**`,
+    and `*.gradle` / `*.gradle.kts` at any depth (see `docs/GRADLE-READINESS.md`). The Maven
     Enforcer Plugin is not run.
 17. **Bumping the pinned kit SHA in a consumer is manual.** A consumer keeps the gates of the SHA
     it pins until someone opens that policy change.

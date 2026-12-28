@@ -11,6 +11,7 @@ import process from "node:process";
 import type { Adapter, AdapterResult } from "./adapter.js";
 import { changedJavaLines, parseJacocoXml, type JacocoLine } from "./maven-jacoco.js";
 import { buildModules, type MavenModule } from "./maven.js";
+import { repoPrefix } from "./policy-base.js";
 
 export const CRAP_MAX = 8;
 
@@ -32,6 +33,8 @@ const DECISION = /\b(if|for|while|catch|case)\b|&&|\|\||\?(?!\s*(?:extends|super
 
 /** A `{` after one of these is a statement, not a method. */
 const NOT_METHOD = new Set(["if", "for", "while", "catch", "switch", "synchronized", "try"]);
+
+const TYPE_DECL_RE = /(?:^|[^\w$.@])(class|interface|enum|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/;
 
 /** Masks comments and strings with spaces. Unclosed comment or string is unreadable. */
 export function maskJava(source: string): string | undefined {
@@ -107,32 +110,6 @@ function lineOf(text: string, index: number): number {
   return line;
 }
 
-function matchingClose(text: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i += 1) {
-    if (text[i] === "{") {
-      depth += 1;
-    } else if (text[i] === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        return i;
-      }
-    }
-  }
-  return -1;
-}
-
-function signatureParen(masked: string, brace: number): number {
-  let i = brace - 1;
-  while (i >= 0 && /\s/.test(masked[i]!)) {
-    i -= 1;
-  }
-  while (i >= 0 && masked[i] !== ")" && masked[i] !== "{" && masked[i] !== ";") {
-    i -= 1;
-  }
-  return masked[i] === ")" ? i : -1;
-}
-
 function openParen(masked: string, closeParen: number): number {
   let depth = 0;
   for (let i = closeParen; i >= 0; i -= 1) {
@@ -148,30 +125,162 @@ function openParen(masked: string, closeParen: number): number {
   return -1;
 }
 
-function methodName(masked: string, closeParen: number): string {
-  const open = openParen(masked, closeParen);
+function skipTypeArgsBackward(text: string, from: number): number {
+  let i = from;
+  while (i >= 0 && /\s/.test(text[i]!)) {
+    i -= 1;
+  }
+  if (i < 0 || text[i] !== ">") {
+    return i;
+  }
+  let depth = 0;
+  while (i >= 0) {
+    if (text[i] === ">") {
+      depth += 1;
+    } else if (text[i] === "<") {
+      depth -= 1;
+      if (depth === 0) {
+        return i - 1;
+      }
+    }
+    i -= 1;
+  }
+  return -1;
+}
+
+function isAnonymousClassHeader(header: string): boolean {
+  let close = header.length - 1;
+  while (close >= 0 && /\s/.test(header[close]!)) {
+    close -= 1;
+  }
+  if (close < 0 || header[close] !== ")") {
+    return false;
+  }
+  const open = openParen(header, close);
   if (open < 0) {
-    return "anonymous";
+    return false;
+  }
+  let i = skipTypeArgsBackward(header, open - 1);
+  while (i >= 0 && /\s/.test(header[i]!)) {
+    i -= 1;
+  }
+  const typeEnd = i;
+  while (i >= 0 && /[A-Za-z0-9_$.\s]/.test(header[i]!)) {
+    if (/\s/.test(header[i]!)) {
+      const before = header.slice(0, i).trimEnd();
+      if (/\bnew$/.test(before)) {
+        return typeEnd > i;
+      }
+      if (!before.endsWith(".")) {
+        break;
+      }
+    }
+    i -= 1;
+  }
+  const prefix = header.slice(0, i + 1).trimEnd();
+  return /\bnew$/.test(prefix) && typeEnd > i;
+}
+
+function methodSignatureInHeader(
+  header: string,
+): { name: string; parenOffset: number } | undefined {
+  let close = header.length - 1;
+  while (close >= 0 && header[close] !== ")") {
+    close -= 1;
+  }
+  if (close < 0) {
+    return undefined;
+  }
+  const after = header.slice(close + 1).trim();
+  if (after.length > 0 && !/^throws\b/.test(after)) {
+    return undefined;
+  }
+  const open = openParen(header, close);
+  if (open < 0) {
+    return undefined;
   }
   let i = open - 1;
-  while (i >= 0 && /\s/.test(masked[i]!)) {
+  while (i >= 0 && /\s/.test(header[i]!)) {
     i -= 1;
   }
   const end = i;
-  while (i >= 0 && /[A-Za-z0-9_$]/.test(masked[i]!)) {
+  while (i >= 0 && /[A-Za-z0-9_$]/.test(header[i]!)) {
     i -= 1;
   }
-  const name = masked.slice(i + 1, end + 1);
-  return name.length > 0 ? name : "anonymous";
+  const name = header.slice(i + 1, end + 1);
+  if (name.length === 0 || NOT_METHOD.has(name)) {
+    return undefined;
+  }
+  let beforeName = i;
+  while (beforeName >= 0 && /\s/.test(header[beforeName]!)) {
+    beforeName -= 1;
+  }
+  if (beforeName >= 0 && header[beforeName] === "@") {
+    return undefined;
+  }
+  return { name, parenOffset: close };
 }
 
-function decisionCount(body: string): number {
-  return [...body.matchAll(DECISION)].length;
+function compactConstructorName(header: string, recordName: string): number | undefined {
+  const match = /([A-Za-z_$][A-Za-z0-9_$]*)\s*$/.exec(header);
+  if (!match || match[1] !== recordName) {
+    return undefined;
+  }
+  return match.index;
+}
+
+function decisionCount(
+  body: string,
+  nestedRanges: readonly [number, number][],
+  base: number,
+): number {
+  if (nestedRanges.length === 0) {
+    return [...body.matchAll(DECISION)].length;
+  }
+  let stripped = "";
+  let cursor = base;
+  for (const [start, end] of nestedRanges) {
+    if (start > cursor) {
+      stripped += body.slice(cursor - base, start - base);
+    }
+    cursor = Math.max(cursor, end + 1);
+  }
+  if (cursor < base + body.length) {
+    stripped += body.slice(cursor - base);
+  }
+  return [...stripped.matchAll(DECISION)].length;
+}
+
+type BraceScope =
+  | { kind: "type"; name: string; start: number; parenDepth: number }
+  | { kind: "record"; name: string; start: number; parenDepth: number }
+  | { kind: "anon"; start: number; parenDepth: number }
+  | {
+      kind: "method";
+      name: string;
+      line: number;
+      start: number;
+      parenDepth: number;
+      nestedRanges: [number, number][];
+    }
+  | { kind: "block"; start: number; parenDepth: number };
+
+function enclosingMethod(
+  stack: readonly BraceScope[],
+): Extract<BraceScope, { kind: "method" }> | undefined {
+  for (let idx = stack.length - 1; idx >= 0; idx -= 1) {
+    const frame = stack[idx]!;
+    if (frame.kind === "method") {
+      return frame;
+    }
+  }
+  return undefined;
 }
 
 /**
- * Methods and constructors. A `{` whose signature ends in `)` is a method.
- * Class, static, and instance initializers are not. Unreadable source is undefined.
+ * Methods and constructors (including record compact constructors and methods inside
+ * anonymous classes). Type bodies, static/instance initializers, and statements are not.
+ * Unreadable source or unbalanced braces is undefined (fail closed).
  */
 export function javaMethods(source: string): JavaMethod[] | undefined {
   const masked = maskJava(source);
@@ -179,34 +288,119 @@ export function javaMethods(source: string): JavaMethod[] | undefined {
     return undefined;
   }
   const methods: JavaMethod[] = [];
+  const stack: BraceScope[] = [];
+  let parenDepth = 0;
+  let stmtStart = 0;
+
   for (let i = 0; i < masked.length; i += 1) {
-    if (masked[i] !== "{") {
+    const ch = masked[i]!;
+    if (ch === "(") {
+      parenDepth += 1;
       continue;
     }
-    const paren = signatureParen(masked, i);
-    if (paren < 0) {
+    if (ch === ")") {
+      parenDepth -= 1;
+      if (parenDepth < 0) {
+        return undefined;
+      }
       continue;
     }
-    const end = matchingClose(masked, i);
-    if (end < 0) {
-      return undefined;
-    }
-    const name = methodName(masked, paren);
-    if (NOT_METHOD.has(name)) {
+    const scopeParen = stack.at(-1)?.parenDepth ?? 0;
+    if (ch === ";" && parenDepth === scopeParen) {
+      stmtStart = i + 1;
       continue;
     }
-    methods.push({
-      name,
-      line: lineOf(masked, paren),
-      endLine: lineOf(masked, end),
-      complexity: 1 + decisionCount(masked.slice(i, end + 1)),
-    });
-    i = end;
+    if (ch === "{") {
+      const header = masked.slice(stmtStart, i);
+      const top = stack.at(-1);
+      const typeMatch = TYPE_DECL_RE.exec(header);
+      if (typeMatch) {
+        const kw = typeMatch[1]!;
+        const typeName = typeMatch[2]!;
+        stack.push({
+          kind: kw === "record" ? "record" : "type",
+          name: typeName,
+          start: i,
+          parenDepth,
+        });
+        stmtStart = i + 1;
+        continue;
+      }
+      if (isAnonymousClassHeader(header)) {
+        stack.push({ kind: "anon", start: i, parenDepth });
+        stmtStart = i + 1;
+        continue;
+      }
+      const inTypeBody =
+        top !== undefined && (top.kind === "type" || top.kind === "record" || top.kind === "anon");
+      if (inTypeBody && parenDepth === top.parenDepth) {
+        const sig = methodSignatureInHeader(header);
+        if (sig) {
+          stack.push({
+            kind: "method",
+            name: sig.name,
+            line: lineOf(masked, stmtStart + sig.parenOffset),
+            start: i,
+            parenDepth,
+            nestedRanges: [],
+          });
+          stmtStart = i + 1;
+          continue;
+        }
+        if (top.kind === "record") {
+          const compactOffset = compactConstructorName(header, top.name);
+          if (compactOffset !== undefined) {
+            stack.push({
+              kind: "method",
+              name: top.name,
+              line: lineOf(masked, stmtStart + compactOffset),
+              start: i,
+              parenDepth,
+              nestedRanges: [],
+            });
+            stmtStart = i + 1;
+            continue;
+          }
+        }
+      }
+      stack.push({ kind: "block", start: i, parenDepth });
+      if (parenDepth === scopeParen) {
+        stmtStart = i + 1;
+      }
+      continue;
+    }
+    if (ch === "}") {
+      const popped = stack.pop();
+      if (!popped) {
+        return undefined;
+      }
+      if (popped.kind === "method") {
+        methods.push({
+          name: popped.name,
+          line: popped.line,
+          endLine: lineOf(masked, i),
+          complexity:
+            1 + decisionCount(masked.slice(popped.start, i + 1), popped.nestedRanges, popped.start),
+        });
+      } else if (popped.kind === "anon" || popped.kind === "type" || popped.kind === "record") {
+        const owner = enclosingMethod(stack);
+        if (owner) {
+          owner.nestedRanges.push([popped.start, i]);
+        }
+      }
+      if (parenDepth === (stack.at(-1)?.parenDepth ?? 0)) {
+        stmtStart = i + 1;
+      }
+    }
   }
+  if (stack.length !== 0 || parenDepth !== 0) {
+    return undefined;
+  }
+  methods.sort((a, b) => a.line - b.line);
   return methods;
 }
 
-/** JaCoCo line ratio for a method. No executable lines in range counts as fully covered. */
+/** JaCoCo line ratio for a method. Zero executable lines in range fails closed (undefined). */
 export function methodCoverage(
   lines: ReadonlyMap<number, JacocoLine> | undefined,
   start: number,
@@ -225,7 +419,7 @@ export function methodCoverage(
     missed += stat.mi;
   }
   const total = covered + missed;
-  return total === 0 ? 1 : covered / total;
+  return total === 0 ? undefined : covered / total;
 }
 
 export type ChangedMain = {
@@ -240,6 +434,13 @@ export function changedMainFiles(
   modules: readonly MavenModule[],
   env: NodeJS.ProcessEnv = process.env,
 ): { files: ChangedMain[]; error?: string } {
+  const prefix = repoPrefix(root);
+  if (prefix === undefined) {
+    return {
+      files: [],
+      error: "cannot resolve git repo prefix for changed main files (fail closed)",
+    };
+  }
   const diff = changedJavaLines(root, env);
   if (diff.error) {
     return { files: [], error: diff.error };
@@ -248,14 +449,18 @@ export function changedMainFiles(
   const files: ChangedMain[] = [];
   for (const [repoRel, lineSet] of diff.lines) {
     const normalized = repoRel.replaceAll("\\", "/");
+    if (prefix.length > 0 && !normalized.startsWith(prefix)) {
+      continue;
+    }
+    const treeRel = prefix.length > 0 ? normalized.slice(prefix.length) : normalized;
     for (const module of built) {
       const mainRoot = module.dir === "." ? "src/main/java/" : `${module.dir}/src/main/java/`;
-      if (!normalized.startsWith(mainRoot) || !normalized.endsWith(".java")) {
+      if (!treeRel.startsWith(mainRoot) || !treeRel.endsWith(".java")) {
         continue;
       }
       files.push({
         moduleDir: module.dir,
-        sourceRel: normalized.slice(mainRoot.length),
+        sourceRel: treeRel.slice(mainRoot.length),
         lines: lineSet,
       });
     }

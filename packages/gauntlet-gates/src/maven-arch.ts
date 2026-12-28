@@ -7,6 +7,7 @@
  * never a replacement. The consumer pom does not choose the rules or the version.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -133,8 +134,9 @@ function toolsPom(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "tools", "s3-classpath", "pom.xml");
 }
 
-function cacheDir(): string {
-  return join(tmpdir(), "gauntlet-s3", `archunit-${ARCHUNIT_VERSION}`);
+export function rulesCacheDir(rulesSource: string = RULES_JAVA): string {
+  const hash = createHash("sha256").update(rulesSource).digest("hex").slice(0, 16);
+  return join(tmpdir(), "gauntlet-s3", `archunit-${ARCHUNIT_VERSION}-${hash}`);
 }
 
 function run(
@@ -160,7 +162,7 @@ function ensureRules(repo: string): { cp: string; classes: string } | { error: s
   if (!existsSync(pom)) {
     return { error: `maven:arch: core classpath pom missing at ${pom}` };
   }
-  const dir = cacheDir();
+  const dir = rulesCacheDir();
   const classes = join(dir, "classes");
   const cpFile = join(dir, "cp.txt");
   const classFile = join(classes, "dev", "gauntlet", "arch", "ArchitectureRules.class");

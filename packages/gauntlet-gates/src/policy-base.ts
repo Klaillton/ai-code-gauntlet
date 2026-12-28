@@ -12,7 +12,10 @@
  *   test/mutation runner configs, `tsconfig*.json`, `eslint.config.*`, `.eslintrc*` (tree-relative)
  *   and repo-root `.github/**` changed base→head need the same grant. A `pom.xml` diff is
  *   classified (ADD-POLY S2): dependency coordinates only need `deps-approved`; anything else
- *   needs this grant; both changes need both grants. `.prettierrc` is intentionally excluded
+ *   needs this grant; both changes need both grants. Gradle build files (`build.gradle(.kts)`,
+ *   `settings.gradle(.kts)`, `gradle/**` incl. the whole `libs.versions.toml`, `gradlew`,
+ *   `gradlew.bat`, `gradle.properties`, `buildSrc/**`, and `*.gradle(.kts)` at any depth) are
+ *   whole-file policy and need this grant, never `deps-approved`. `.prettierrc` is intentionally excluded
  *   (formatting only).
  * - Grant (app-identity-2, `human-grant.ts`): in CI, PR label `policy-change-approved` plus an
  *   APPROVED review by the repo OWNER on the exact head SHA; locally, `POLICY_CHANGE_APPROVED=1`.
@@ -441,7 +444,27 @@ export function isMavenBuildPath(treeRel: string): boolean {
 }
 
 /**
- * scripts/**, Maven build files, test + mutation runner configs, tsconfig/eslint configs
+ * Gradle build files, whole-file policy (fail-closed), always `policy-change-approved`, never
+ * `deps-approved`: `build.gradle(.kts)`, `settings.gradle(.kts)`, any `*.gradle` / `*.gradle.kts`
+ * at any depth, `gradle.properties`, `gradlew`, `gradlew.bat`, everything under a `gradle/`
+ * directory (wrapper, the whole `libs.versions.toml`) and everything under `buildSrc/`.
+ * Matched at any depth so a consumer cannot add Gradle files to a Maven repo without a grant.
+ */
+export function isGradleBuildPath(treeRel: string): boolean {
+  const segments = treeRel.split("/");
+  const name = segments[segments.length - 1] ?? "";
+  return (
+    name.endsWith(".gradle") ||
+    name.endsWith(".gradle.kts") ||
+    name === "gradle.properties" ||
+    name === "gradlew" ||
+    name === "gradlew.bat" ||
+    segments.slice(0, -1).some((segment) => segment === "gradle" || segment === "buildSrc")
+  );
+}
+
+/**
+ * scripts/**, Maven and Gradle build files, test + mutation runner configs, tsconfig/eslint configs
  * (tree-relative), .github/** (repo root: workflows, composite actions, CODEOWNERS,
  * dependabot.yml) and kit sources at the repo root (mirrors CODEOWNERS):
  * packages/gauntlet-skills/*.mjs (top level: check/lint/lint.test/sync) and
@@ -461,7 +484,8 @@ export function isProtectedPolicyPath(repoRel: string, prefix: string): boolean 
   if (
     treeRel.startsWith("scripts/") ||
     treeRel.startsWith(".gauntlet/") ||
-    isMavenBuildPath(treeRel)
+    isMavenBuildPath(treeRel) ||
+    isGradleBuildPath(treeRel)
   ) {
     return true;
   }
@@ -637,10 +661,13 @@ export type PolicyRunOptions = {
 
 type PomBlob = { status: "absent" } | { status: "error" } | { status: "text"; text: string };
 
-function repoPathOf(prefix: string, treeRel: string): string {
+function treeRelOf(prefix: string, repoPath: string): string {
+  const normalized = repoPath.replaceAll("\\", "/");
   const scope = prefix.replace(/\/$/, "");
-  const rel = treeRel.replaceAll("\\", "/");
-  return scope.length === 0 ? rel : `${scope}/${rel}`;
+  if (scope.length > 0 && normalized.startsWith(`${scope}/`)) {
+    return normalized.slice(scope.length + 1);
+  }
+  return normalized;
 }
 
 function blobFromGit(cwd: string, rev: string, repoPath: string): PomBlob {
@@ -675,11 +702,12 @@ function xmlOf(blob: PomBlob): string | null | undefined {
 function classifyPomPath(
   cwd: string,
   prefix: string,
-  treeRel: string,
+  repoRel: string,
   baseRef: string,
   headRef: string | undefined,
 ): PomClass {
-  const repoPath = repoPathOf(prefix, treeRel);
+  const repoPath = repoRel.replaceAll("\\", "/");
+  const treeRel = treeRelOf(prefix, repoPath);
   const baseBlob = blobFromGit(cwd, baseRef, repoPath);
   const headBlob =
     headRef === undefined ? blobFromDisk(cwd, treeRel) : blobFromGit(cwd, headRef, repoPath);

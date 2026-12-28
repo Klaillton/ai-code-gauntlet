@@ -22,7 +22,14 @@ export type PomNode = {
   text: string;
 };
 
-const BUILD_ANCESTORS = new Set(["plugin", "pluginManagement", "build", "reporting"]);
+const POLICY_ANCESTORS = new Set([
+  "plugin",
+  "pluginManagement",
+  "build",
+  "reporting",
+  "profile",
+  "profiles",
+]);
 
 /** Drops XML comments by scanning. An unclosed comment drops the rest (the diff then moves). */
 export function stripXmlComments(xml: string): string {
@@ -42,8 +49,8 @@ export function stripXmlComments(xml: string): string {
   }
 }
 
-function underBuild(ancestors: readonly string[]): boolean {
-  return ancestors.some((name) => BUILD_ANCESTORS.has(name));
+function underPolicy(ancestors: readonly string[]): boolean {
+  return ancestors.some((name) => POLICY_ANCESTORS.has(name));
 }
 
 /**
@@ -157,15 +164,21 @@ function readStartTag(
   }
 }
 
-function childText(node: PomNode, name: string): string {
-  return node.children.find((child) => child.name === name)?.text.trim() ?? "";
+function hasScope(node: PomNode, target: string): boolean {
+  return node.children.some(
+    (child) => child.name === "scope" && child.text.trim().toLowerCase() === target,
+  );
 }
 
 function isSystemDep(node: PomNode): boolean {
-  if (childText(node, "scope").toLowerCase() === "system") {
+  if (hasScope(node, "system")) {
     return true;
   }
   return node.children.some((child) => child.name === "systemPath");
+}
+
+function isImportDep(node: PomNode): boolean {
+  return hasScope(node, "import");
 }
 
 function serialize(node: PomNode): string {
@@ -182,7 +195,10 @@ type Split = { kept?: PomNode; deps: string[]; poison: boolean };
 
 function splitNode(node: PomNode, ancestors: readonly string[]): Split {
   const extract =
-    node.name === "dependency" && ancestors.includes("dependencies") && !underBuild(ancestors);
+    node.name === "dependency" &&
+    ancestors.includes("dependencies") &&
+    !underPolicy(ancestors) &&
+    !isImportDep(node);
   if (extract) {
     return { deps: [serialize(node)], poison: isSystemDep(node) };
   }
@@ -201,7 +217,7 @@ function splitNode(node: PomNode, ancestors: readonly string[]): Split {
     children.length === 0 &&
     node.text.trim().length === 0 &&
     (node.name === "dependencies" || node.name === "dependencyManagement") &&
-    !underBuild(ancestors);
+    !underPolicy(ancestors);
   if (dropWrapper) {
     return { deps, poison };
   }
