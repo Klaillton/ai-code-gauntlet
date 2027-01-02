@@ -89,19 +89,24 @@ org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test`. The lifecycle up to
 
 - Any tree whose base config has no `stack` fails verify until a PR with
   `policy-change-approved` adds it (intended: fail closed).
-- A pom using `<includes>`, `<excludes>`, `<directory>`, `<outputDirectory>` etc. anywhere
-  fails the pom guard in S1, even when the use is innocent (e.g. resource filtering). S2's
-  semantic pom diff replaces this blunt check.
+- The pom guard fails skip, threshold, and report/output redirects anywhere, and fails
+  `<includes>`, `<excludes>`, `<directory>`, `<outputDirectory>` outside
+  `<resources>` / `<testResources>`. Resource filtering is allowed. A plugin that filters
+  tests still fails the guard.
 - A test-named class with no test methods fails the cross-check (it would have run nothing).
 - pom surefire config still cannot change what runs: `<skip>`/`<includes>` etc. fail the pom
   guard, and a test class surefire did not run fails the cross-check (`pom-includes` fixture).
 - Every tree's config must list all L0 gates; a config that drops one fails `l0-config`.
-- Maven build files are protected as whole files until S2's semantic pom diff: policy-base
-  treats any `pom.xml` (every level), `.mvn/**`, `mvnw`, `mvnw.cmd` as protected policy paths
-  (`policy-change-approved`, enforced base-run). They are deliberately NOT in the adopted
-  `agent.protectedGlobs` (Gate decision): a pom change needs ONE label,
-  `policy-change-approved`, never `specs-approved`. In S2 the semantic pom diff splits it:
-  dependency changes -> `deps-approved`, plugin/build policy changes -> `policy-change-approved`.
+- Maven build files stay out of `agent.protectedGlobs` (Gate decision), so protect-specs
+  never asks for `specs-approved`. policy-base classifies a `pom.xml` diff without resolving
+  an effective POM: dependency and dependencyManagement coordinates only need
+  `deps-approved`; a plugin, parent, property, module, packaging, or any other change needs
+  `policy-change-approved`; both need both grants. A comment-only diff needs neither.
+  `system` scope, `systemPath`, and a dependency nested under a plugin are policy.
+  `.mvn/**`, `mvnw`, `mvnw.cmd`, `junit-platform.properties`, and `lombok.config` are policy
+  as a whole file (`lombok.config` changes what the compiler emits). The Maven Enforcer
+  Plugin is not executed; adding or configuring it is a plugin change and needs
+  `policy-change-approved`. `<skip>` inside it still fails the pom guard.
   For maven, `l0-config` fails if policy-base would not protect any of the 4 build paths
   (probed with policy-base's own predicate, including every real module pom) and if
   `agent.protectedGlobs` lists them (that would bring `specs-approved` back).
@@ -125,9 +130,20 @@ org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test`. The lifecycle up to
 
 **Not done yet (explicit):**
 
-- S2: JaCoCo by the core, semantic pom diff (replaces the whole-file pom protection), no-cheat
-  Java (`@Disabled`, `assume*`, ...), lombok.config protection; Enforcer rules.
-- S3: PIT, CRAP from JaCoCo, ArchUnit. S4: Cucumber + Testcontainers, openapi-diff.
+- S2 shipped: JaCoCo by the core, no-cheat Java, test-count baseline, semantic pom diff,
+  `lombok.config` as a policy path. The enforcer that applies those rules is policy-base,
+  not a Maven Enforcer run. The classifier does not expand a parent POM, so a plugin change
+  that arrives only because `<parent>` stayed the same is invisible until the parent block
+  itself changes. A property edit is policy even when only a dependency version uses it.
+- S3 shipped: PIT (pitest-maven 1.19.4, junit5 plugin 1.2.2) kill score ≥ 80% on changed
+  main classes, CRAP ≤ 8 per changed main method from JaCoCo line coverage, and ArchUnit
+  1.5.1 (main classes must not depend on test libraries; extra packages only from the base
+  `javaArch.forbiddenPackages`). Timeouts are not kills. Zero mutants on a changed class
+  fails. No changed main class skips PIT and CRAP. `org.pitest` in a pom fails the pom
+  guard. The core injects the PIT plugin into the stage copy only (`parseSurefireConfig`
+  and `parseSurefireArgLine` off). A property whose text is not the element `org.pitest`
+  can still hide a PIT coordinate until that text itself changes.
+- S4: Cucumber + Testcontainers, openapi-diff.
 - Gradle; gherkin-mutation Java; D16-Java. Bumping the pinned kit SHA in a consumer is a
   manual policy change.
 - The consumer's `policy-base.yml` only blocks once the consumer makes it a required check.

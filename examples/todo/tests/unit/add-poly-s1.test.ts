@@ -285,7 +285,7 @@ describe("ADD-POLY S1: maven build files and module coverage", () => {
       agent: { protectedGlobs: [...MAVEN_BUILD_GLOBS] },
     };
     const problems = checkMavenL0Coverage(root, config);
-    expect(problems).toHaveLength(4);
+    expect(problems).toHaveLength(MAVEN_BUILD_GLOBS.length);
     expect(problems.join("\n")).toMatch(/must not list "\*\*\/pom\.xml".*never specs-approved/);
   });
 

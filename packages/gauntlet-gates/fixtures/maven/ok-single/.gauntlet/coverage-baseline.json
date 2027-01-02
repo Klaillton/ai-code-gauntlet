@@ -1,0 +1,10 @@
+{
+  "missedLines": 0,
+  "missedBranches": 0,
+  "exclusions": [],
+  "skippedTests": 0,
+  "executedTests": 1,
+  "testClasses": [
+    "demo.GreeterTest"
+  ]
+}

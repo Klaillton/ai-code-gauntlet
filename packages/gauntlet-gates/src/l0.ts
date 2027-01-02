@@ -70,11 +70,61 @@ export function checkL0Gates(stack: Stack, gates: unknown): string[] {
 }
 
 /**
- * Maven build files: policy-base protects them as whole files until S2's semantic pom diff
- * (`isMavenBuildPath`, grant `policy-change-approved` only). They must NOT be in
- * agent.protectedGlobs, or protect-specs would also ask for `specs-approved`.
+ * Maven build files protected by policy-base (`isMavenBuildPath`). A pom diff is classified
+ * (dependency coordinates → `deps-approved`; anything else → `policy-change-approved`).
+ * `.mvn/**`, `mvnw*`, `junit-platform.properties` and `lombok.config` are policy as a whole
+ * file. They must NOT be in agent.protectedGlobs, or protect-specs would also ask for
+ * `specs-approved`.
  */
-export const MAVEN_BUILD_GLOBS = ["**/pom.xml", ".mvn/**", "mvnw", "mvnw.cmd"] as const;
+export const MAVEN_BUILD_GLOBS = [
+  "**/pom.xml",
+  "**/junit-platform.properties",
+  "**/lombok.config",
+  ".mvn/**",
+  "mvnw",
+  "mvnw.cmd",
+] as const;
+
+/**
+ * Gradle build files protected by policy-base (`isGradleBuildPath`), whole-file policy that
+ * needs `policy-change-approved` (never `deps-approved`). Like the Maven build files, they
+ * must NOT be in agent.protectedGlobs.
+ */
+export const GRADLE_BUILD_GLOBS = [
+  "**/build.gradle",
+  "**/build.gradle.kts",
+  "**/settings.gradle",
+  "**/settings.gradle.kts",
+  "**/*.gradle",
+  "**/*.gradle.kts",
+  "**/gradle.properties",
+  "**/gradlew",
+  "**/gradlew.bat",
+  "**/gradle/**",
+  "**/buildSrc/**",
+] as const;
+
+/** Tree-relative probes for the Gradle build paths, root and nested modules. */
+const GRADLE_BUILD_PROBES = [
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+  "module/build.gradle.kts",
+  "sub/mod/build.gradle",
+  "init.gradle",
+  "gradle.properties",
+  "module/gradle.properties",
+  "gradlew",
+  "gradlew.bat",
+  "module/gradlew",
+  "gradle/libs.versions.toml",
+  "gradle/wrapper/gradle-wrapper.properties",
+  "gradle/wrapper/gradle-wrapper.jar",
+  "module/gradle/libs.versions.toml",
+  "buildSrc/src/main/kotlin/Deps.kt",
+  "module/buildSrc/build.gradle.kts",
+];
 
 /** Tree-relative probes for the 4 build paths (+ every real module pom). */
 function buildFileProbes(poms: readonly string[]): string[] {
@@ -87,6 +137,12 @@ function buildFileProbes(poms: readonly string[]): string[] {
       ".mvn/extensions.xml",
       ".mvn/maven.config",
       ".mvn/wrapper/maven-wrapper.properties",
+      "module/.mvn/maven.config",
+      "junit-platform.properties",
+      "src/test/resources/junit-platform.properties",
+      "module/src/test/resources/junit-platform.properties",
+      "lombok.config",
+      "module/lombok.config",
       "mvnw",
       "mvnw.cmd",
     ]),
@@ -105,7 +161,13 @@ export function checkBuildFilesProtected(
     .filter((path) => !isProtected(path, ""))
     .map(
       (path) =>
-        `policy-base does not protect ${path}: maven build files need policy-change-approved (until S2)`,
+        `policy-base does not protect ${path}: maven build files are classified by policy-base`,
+    )
+    .concat(
+      GRADLE_BUILD_PROBES.filter((path) => !isProtected(path, "")).map(
+        (path) =>
+          `policy-base does not protect ${path}: gradle build files are whole-file policy (policy-change-approved)`,
+      ),
     );
 }
 
@@ -131,7 +193,7 @@ function moduleProbes(dir: string): string[] {
  * Maven-only L0 config checks (FAIL reasons; empty = ok): every build module (enumerated
  * recursively, like the core) must have its src/main covered by holesReview and specCode
  * implementationGlobs; policy-base must protect the build files, and agent.protectedGlobs must
- * not list them (a pom change needs policy-change-approved only, never specs-approved).
+ * not list them (never specs-approved; a dependency-only pom diff uses deps-approved).
  */
 export function checkMavenL0Coverage(root: string, config: unknown): string[] {
   const cfg = (typeof config === "object" && config !== null ? config : {}) as L0Config;
@@ -141,7 +203,12 @@ export function checkMavenL0Coverage(root: string, config: unknown): string[] {
   const protectedGlobs = stringList(cfg.agent?.protectedGlobs, []);
   for (const glob of MAVEN_BUILD_GLOBS.filter((g) => protectedGlobs.includes(g))) {
     problems.push(
-      `agent.protectedGlobs must not list "${glob}": policy-base owns maven build files (policy-change-approved only, never specs-approved)`,
+      `agent.protectedGlobs must not list "${glob}": policy-base owns maven build files (never specs-approved)`,
+    );
+  }
+  for (const glob of GRADLE_BUILD_GLOBS.filter((g) => protectedGlobs.includes(g))) {
+    problems.push(
+      `agent.protectedGlobs must not list "${glob}": policy-base owns gradle build files (never specs-approved)`,
     );
   }
   const scopes: [string, string[]][] = [
@@ -166,13 +233,20 @@ export function l0Command(id: L0Gate, stack: Stack): { command: string; args: st
   const here = dirname(fileURLToPath(import.meta.url));
   const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
   const extra = id === "spec-sync" && stack !== "npm" ? ["--l0"] : [];
-  return { command: process.execPath, args: [tsxCli, join(here, `${id}.ts`), ...extra] };
+  return {
+    command: process.execPath,
+    args: [tsxCli, join(here, `${id}.ts`), ...extra],
+  };
 }
 
 export function runL0Gate(id: L0Gate, stack: Stack, cwd: string): Promise<number> {
   const { command, args } = l0Command(id, stack);
   return new Promise((resolveCode) => {
-    const child = spawn(command, args, { cwd, stdio: "inherit", env: process.env });
+    const child = spawn(command, args, {
+      cwd,
+      stdio: "inherit",
+      env: process.env,
+    });
     child.on("error", () => resolveCode(127));
     child.on("exit", (code) => resolveCode(code ?? 1));
   });
