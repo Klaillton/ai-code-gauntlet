@@ -226,7 +226,7 @@ async function runCoreStack(stack: Stack, config: GauntletConfig, results: GateR
     return;
   }
   console.info(
-    "\nAll gates passed (L0 + maven: compile, test, freshness, jacoco, no-cheat-java, test-baseline).",
+    "\nAll gates passed (L0 + maven: compile, test, freshness, jacoco, no-cheat-java, test-baseline, crap, arch, pit).",
   );
 }
 
